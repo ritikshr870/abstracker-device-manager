@@ -11,7 +11,7 @@ export const ProviderBadge: React.FC<{ provider: string }> = ({ provider }) => {
   if (!provider) {
     return (
       <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-        Pending eSIM
+        Pending Provider
       </span>
     );
   }
@@ -91,7 +91,7 @@ export const BillBadge: React.FC<{ billTenure: string; billNetwork?: string }> =
               : 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
           }`}
         >
-          {billTenure} Yr
+          {billTenure} {billTenure === '1' ? 'Year' : 'Years'}
         </span>
       )}
       {billNetwork && (

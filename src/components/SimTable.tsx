@@ -91,7 +91,7 @@ export const SimTable: React.FC<SimTableProps> = ({
   const endNum = Math.min(totalFiltered, page * pageSize);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+    <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
       <div className="table-scroll-area overflow-x-auto">
         <table className="w-full min-w-[1060px] border-collapse text-left">
           <thead>
@@ -112,19 +112,19 @@ export const SimTable: React.FC<SimTableProps> = ({
                 <SortHeader field="vehicleNumber" label="Vehicle" />
               </th>
               <th className="px-3 py-3">
-                <SortHeader field="imei" label="IMEI / Vahan Sr No" />
+                <SortHeader field="imei" label="IMEI & Vahan" />
               </th>
               <th className="px-3 py-3">
                 <SortHeader field="dealerName" label="Dealer" />
               </th>
               <th className="px-3 py-3">
-                <SortHeader field="esim" label="eSIM / Status" />
+                <SortHeader field="esim" label="Provider & Status" />
               </th>
               <th className="px-3 py-3">
-                <SortHeader field="expiry" label="Activation → Expiry" />
+                <SortHeader field="expiry" label="Activation & Expiry" />
               </th>
               <th className="px-3 py-3">
-                <SortHeader field="billTenure" label="Bill / Validity" />
+                <SortHeader field="billTenure" label="Plan & Validity" />
               </th>
               <th className="px-3 py-3">
                 <SortHeader field="paymentStatus" label="Payment" />

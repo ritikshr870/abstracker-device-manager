@@ -23,17 +23,17 @@ export const KpiCards: React.FC<KpiCardsProps> = ({ records, activePreset, onQui
   const cardHighlight = (preset: string) =>
     activePreset === preset
       ? 'ring-2 ring-rose-500/80 border-rose-300 dark:border-rose-700'
-      : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700';
+      : 'border-slate-200/90 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700';
 
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
       <button
         type="button"
         onClick={() => onQuickFilter('all')}
-        className={`flex flex-col justify-between rounded-xl border bg-white p-4 text-left dark:bg-slate-900 ${cardHighlight('all')}`}
+        className={`flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-2xs dark:bg-slate-900 ${cardHighlight('all')}`}
       >
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Fleet Devices</span>
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Devices</span>
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
             <Cpu className="h-3.5 w-3.5" />
           </span>
@@ -47,14 +47,14 @@ export const KpiCards: React.FC<KpiCardsProps> = ({ records, activePreset, onQui
           </span>
         </div>
         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-          Show complete inventory
+          Complete device inventory
         </p>
       </button>
 
       <button
         type="button"
         onClick={() => onQuickFilter('active')}
-        className={`flex flex-col justify-between rounded-xl border bg-white p-4 text-left dark:bg-slate-900 ${cardHighlight('active')}`}
+        className={`flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-2xs dark:bg-slate-900 ${cardHighlight('active')}`}
       >
         <div className="flex items-center justify-between">
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Active Devices</span>
@@ -71,17 +71,17 @@ export const KpiCards: React.FC<KpiCardsProps> = ({ records, activePreset, onQui
           </span>
         </div>
         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-          Live online / activated SIMs
+          Live activated SIM devices
         </p>
       </button>
 
       <button
         type="button"
         onClick={() => onQuickFilter('inactive')}
-        className={`flex flex-col justify-between rounded-xl border bg-white p-4 text-left dark:bg-slate-900 ${cardHighlight('inactive')}`}
+        className={`flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-2xs dark:bg-slate-900 ${cardHighlight('inactive')}`}
       >
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Inactive / Provisioned</span>
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Inactive Devices</span>
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
             <PowerOff className="h-3.5 w-3.5" />
           </span>
@@ -95,14 +95,14 @@ export const KpiCards: React.FC<KpiCardsProps> = ({ records, activePreset, onQui
           </span>
         </div>
         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-          Pending activation or inactive
+          Provisioned and inactive units
         </p>
       </button>
 
       <button
         type="button"
         onClick={() => onQuickFilter('assigned')}
-        className={`flex flex-col justify-between rounded-xl border bg-white p-4 text-left dark:bg-slate-900 ${cardHighlight('assigned')}`}
+        className={`flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-2xs dark:bg-slate-900 ${cardHighlight('assigned')}`}
       >
         <div className="flex items-center justify-between">
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Assigned Vehicles</span>
@@ -117,14 +117,14 @@ export const KpiCards: React.FC<KpiCardsProps> = ({ records, activePreset, onQui
           <span className="text-xs text-slate-500 dark:text-slate-400">of {assignedCount} fitted</span>
         </div>
         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-          {total - assignedCount} unassigned stock
+          {total - assignedCount} unassigned spare stock
         </p>
       </button>
 
       <button
         type="button"
         onClick={() => onQuickFilter('due')}
-        className={`flex flex-col justify-between rounded-xl border bg-white p-4 text-left dark:bg-slate-900 ${cardHighlight('due')}`}
+        className={`flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-2xs dark:bg-slate-900 ${cardHighlight('due')}`}
       >
         <div className="flex items-center justify-between">
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Payment Due</span>
@@ -139,7 +139,7 @@ export const KpiCards: React.FC<KpiCardsProps> = ({ records, activePreset, onQui
           <span className="text-xs text-slate-500 dark:text-slate-400">accounts due</span>
         </div>
         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-          Click to review due records
+          Click to review due accounts
         </p>
       </button>
     </div>

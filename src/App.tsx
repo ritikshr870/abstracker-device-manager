@@ -25,7 +25,6 @@ import {
   importSimRecords,
   resetSeedRecords,
   updateSimRecord,
-  type StorageMode,
 } from './api/simApi';
 import {
   exportRecordsToExcel,
@@ -35,7 +34,6 @@ import {
   sortRecords,
 } from './utils/simHelpers';
 import { KpiCards } from './components/KpiCards';
-import { ActiveInactivePanel } from './components/ActiveInactivePanel';
 import { SimTable } from './components/SimTable';
 import { DealersView } from './components/DealersView';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
@@ -57,7 +55,6 @@ const INITIAL_FILTERS: FilterState = {
 
 export function App() {
   const [records, setRecords] = React.useState<SimRecord[]>([]);
-  const [storageMode, setStorageMode] = React.useState<StorageMode>('static');
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState('');
 
@@ -102,7 +99,6 @@ export function App() {
     try {
       const res = await fetchRecords();
       setRecords(res.records);
-      setStorageMode(res.meta.storageMode);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load devices');
     } finally {
@@ -351,7 +347,7 @@ export function App() {
   const navItems: { id: ActiveView; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'devices', label: 'Devices & Customers', icon: <Cpu className="h-4 w-4" />, badge: records.length },
     { id: 'dealers', label: 'Dealers Directory', icon: <Store className="h-4 w-4" />, badge: uniqueDealers.length },
-    { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'analytics', label: 'Active & Analytics', icon: <BarChart3 className="h-4 w-4" /> },
     { id: 'import-export', label: 'Import / Export', icon: <FileSpreadsheet className="h-4 w-4" /> },
   ];
 
@@ -368,25 +364,11 @@ export function App() {
               className="h-10 w-10 rounded-lg border border-slate-200 bg-white object-contain p-0.5 dark:border-slate-700"
             />
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
-                  ABSTracker Portal
-                </h1>
-                <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
-                  AIS140
-                </span>
-                <span
-                  className={`hidden md:inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                    storageMode === 'static'
-                      ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
-                      : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                  }`}
-                >
-                  {storageMode === 'static' ? 'Static Edge' : 'Local Server'}
-                </span>
-              </div>
+              <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
+                ABSTracker Portal
+              </h1>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Fleet Device, Customer, Vehicle &amp; Dealer Management
+                Device, Customer, Vehicle &amp; Dealer Management
               </p>
             </div>
           </div>
@@ -477,26 +459,9 @@ export function App() {
             Loading ABSTracker portal records...
           </div>
         ) : activeView === 'devices' ? (
-          <div className="space-y-4">
-            <ActiveInactivePanel
-              records={records}
-              activeStatusFilter={filters.simStatus}
-              onSelectStatusFilter={(simStatus, assignment = 'all') => {
-                setFilters({ ...INITIAL_FILTERS, simStatus, assignment });
-                setPage(1);
-              }}
-              onSelectProviderFilter={(esim) => {
-                setFilters({ ...INITIAL_FILTERS, esim });
-                setPage(1);
-              }}
-              onSelectExpiring={() => {
-                setFilters({ ...INITIAL_FILTERS, expiryWindow: 'soon90' });
-                setPage(1);
-              }}
-            />
-
+          <div className="space-y-3">
             {/* Search & Filters Bar */}
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center gap-2.5">
                 {/* Search Input */}
                 <div className="relative min-w-[260px] flex-1">
@@ -505,7 +470,7 @@ export function App() {
                     type="text"
                     value={filters.search}
                     onChange={(e) => updateFilter('search', e.target.value)}
-                    placeholder="Search customer, phone, vehicle no (BR...), dealer, IMEI, or Vahan Sr No..."
+                    placeholder="Search by customer name, phone, vehicle number, dealer, IMEI, or Vahan Sr No..."
                     className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-9 text-sm outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-900"
                   />
                   {filters.search && (
@@ -526,8 +491,8 @@ export function App() {
                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <option value="all">All Records ({records.length})</option>
-                  <option value="assigned">Assigned to Customer/Vehicle</option>
-                  <option value="unassigned">Unassigned Stock Only</option>
+                  <option value="assigned">Customer or Vehicle Assigned</option>
+                  <option value="unassigned">Unassigned Spare Stock</option>
                 </select>
 
                 <select
@@ -553,7 +518,7 @@ export function App() {
                   <option value="Due">Payment Due</option>
                   <option value="Paid">Paid</option>
                   <option value="Partial">Partial</option>
-                  <option value="__NONE__">Payment Not Set</option>
+                  <option value="__NONE__">Payment Not Updated</option>
                 </select>
 
                 <select
@@ -561,7 +526,7 @@ export function App() {
                   onChange={(e) => updateFilter('esim', e.target.value)}
                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
-                  <option value="">All eSIMs</option>
+                  <option value="">All SIM Providers</option>
                   <option value="Growspace">Growspace</option>
                   <option value="Taisys">Taisys</option>
                   <option value="Sensorise">Sensorise</option>
@@ -572,9 +537,9 @@ export function App() {
                   onChange={(e) => updateFilter('simStatus', e.target.value)}
                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
-                  <option value="">All SIM Status</option>
-                  <option value="Active">Active Only</option>
-                  <option value="__INACTIVE__">All Inactive / Provisioned</option>
+                  <option value="">All Device Statuses</option>
+                  <option value="Active">Active Devices</option>
+                  <option value="__INACTIVE__">Inactive &amp; Provisioned</option>
                   <option value="Provisioned">Provisioned Stock</option>
                   <option value="Inactive">Marked Inactive</option>
                 </select>
@@ -586,10 +551,10 @@ export function App() {
                 >
                   <option value="all">All Expiry Dates</option>
                   <option value="expired">Expired</option>
-                  <option value="soon30">Expiring &lt;= 30d</option>
-                  <option value="soon90">Expiring &lt;= 90d</option>
-                  <option value="year2027">Expiring 2027</option>
-                  <option value="year2028">Expiring 2028</option>
+                  <option value="soon30">Expiring Within 30 Days</option>
+                  <option value="soon90">Expiring Within 90 Days</option>
+                  <option value="year2027">Expiring in 2027</option>
+                  <option value="year2028">Expiring in 2028</option>
                   <option value="none">Not Activated</option>
                 </select>
 
@@ -689,6 +654,21 @@ export function App() {
             onFilterByPayment={(pay) => {
               setActiveView('devices');
               setFilters({ ...INITIAL_FILTERS, paymentStatus: pay });
+              setPage(1);
+            }}
+            onSelectStatusFilter={(simStatus, assignment = 'all') => {
+              setActiveView('devices');
+              setFilters({ ...INITIAL_FILTERS, simStatus, assignment });
+              setPage(1);
+            }}
+            onSelectProviderFilter={(esim) => {
+              setActiveView('devices');
+              setFilters({ ...INITIAL_FILTERS, esim });
+              setPage(1);
+            }}
+            onSelectExpiring={() => {
+              setActiveView('devices');
+              setFilters({ ...INITIAL_FILTERS, expiryWindow: 'soon90' });
               setPage(1);
             }}
           />

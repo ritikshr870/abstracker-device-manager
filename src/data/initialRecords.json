@@ -1,6 +1,6 @@
 {
-  "seedTotal": 795,
-  "generatedAt": "2026-12-09T16:41:17.739Z",
+  "seedTotal": 794,
+  "generatedAt": "2026-12-09T17:30:46.152Z",
   "records": [
     {
       "id": "dev-864000082378436",
@@ -17468,28 +17468,6 @@
       "tenure": "1 yr 7d",
       "billTenure": "2",
       "notes": "",
-      "updatedAt": "2026-12-09T12:00:00.000Z"
-    },
-    {
-      "id": "dev-row-795",
-      "imei": "",
-      "vahanSrNo": "",
-      "customerName": "SHAILESH KUMAR",
-      "mobileNumber": "9199891407",
-      "vehicleType": "Truck",
-      "vehicleNumber": "BR45P5279",
-      "dealerName": "Nitesh JEHANABAD",
-      "simNumber": "",
-      "model": "AIS140",
-      "billNetwork": "",
-      "paymentStatus": "Due",
-      "esim": "",
-      "simStatus": "Provisioned",
-      "activation": "",
-      "expiry": "",
-      "tenure": "",
-      "billTenure": "",
-      "notes": "Added from Excel (IMEI pending assignment)",
       "updatedAt": "2026-12-09T12:00:00.000Z"
     }
   ]

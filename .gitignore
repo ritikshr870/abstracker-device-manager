@@ -1,5 +1,7 @@
 node_modules/
 dist/
+.wrangler/
+.dev.vars*
 data/sim-records.json
 data/*.tmp
 .DS_Store

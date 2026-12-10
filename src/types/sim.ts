@@ -19,6 +19,10 @@ export interface SimRecord {
   billTenure: string; // e.g. "1" or "2"
   notes?: string;
   updatedAt?: string;
+  updatedByEmail?: string;
+  updatedByName?: string;
+  lastStatusByEmail?: string;
+  lastStatusAt?: string;
 }
 
 export type SortField =
@@ -59,4 +63,53 @@ export interface FilterState {
   expiryWindow: ExpiryFilter;
 }
 
-export type ActiveView = 'devices' | 'dealers' | 'analytics' | 'import-export';
+export type ActiveView = 'devices' | 'dealers' | 'analytics' | 'logs' | 'users' | 'import-export';
+
+export type UserRole = 'admin' | 'supervisor' | 'employee' | 'viewer';
+
+export interface PortalUser {
+  uid: string;
+  email: string;
+  name: string;
+  phone?: string;
+  role: UserRole;
+  department?: string;
+  active: boolean;
+  createdAt: string;
+  createdByEmail?: string;
+  lastLoginAt?: string;
+}
+
+export type ActivityAction =
+  | 'LOGIN'
+  | 'LOGOUT'
+  | 'DEVICE_CREATED'
+  | 'DEVICE_UPDATED'
+  | 'DEVICE_ACTIVATED'
+  | 'DEVICE_INACTIVATED'
+  | 'PAYMENT_MARKED_PAID'
+  | 'BULK_UPDATE'
+  | 'DEVICE_DELETED'
+  | 'BULK_DELETE'
+  | 'IMPORT_EXCEL'
+  | 'SEED_SYNCED'
+  | 'USER_CREATED'
+  | 'USER_UPDATED'
+  | 'USER_DELETED';
+
+export interface ActivityLog {
+  id: string;
+  action: ActivityAction;
+  actorUid: string;
+  actorEmail: string;
+  actorName: string;
+  actorRole: UserRole;
+  summary: string;
+  targetId?: string;
+  targetImei?: string;
+  targetVehicle?: string;
+  targetCustomer?: string;
+  targetDealer?: string;
+  changes?: string[];
+  createdAt: string;
+}

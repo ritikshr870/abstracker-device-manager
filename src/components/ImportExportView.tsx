@@ -6,6 +6,8 @@ import { exportRecordsToCsv, exportRecordsToExcel, parseSpreadsheetFile } from '
 interface ImportExportViewProps {
   allRecords: SimRecord[];
   filteredRecords: SimRecord[];
+  canImport: boolean;
+  isAdmin: boolean;
   onImport: (rows: Partial<SimRecord>[], mode: 'append' | 'upsert' | 'replace') => Promise<void>;
   onResetSeed: () => Promise<void>;
 }
@@ -13,6 +15,8 @@ interface ImportExportViewProps {
 export const ImportExportView: React.FC<ImportExportViewProps> = ({
   allRecords,
   filteredRecords,
+  canImport,
+  isAdmin,
   onImport,
   onResetSeed,
 }) => {
@@ -84,6 +88,11 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
           </div>
         </div>
 
+        {!canImport ? (
+          <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
+            Import access requires Employee, Supervisor, or Admin permissions. You can export Excel &amp; CSV reports on the right.
+          </div>
+        ) : (
         <div className="mt-4 space-y-3">
           <div className="grid grid-cols-3 gap-2">
             {(
@@ -158,6 +167,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Export & Restore Card */}
@@ -232,19 +242,21 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
           </div>
         </div>
 
-        <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            Restore original merged Excel seed (795 records)
+        {isAdmin && (
+          <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Sync original 795 Excel records to Cloud Firestore
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleReset}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Sync 795 Records
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleReset}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <RotateCcw className="h-3.5 w-3.5" /> Reset to Merged Seed
-          </button>
-        </div>
+        )}
       </div>
     </div>
   );

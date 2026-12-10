@@ -1,86 +1,64 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
+import { getFirestore, type Firestore } from 'firebase/firestore';
 
-export const FIREBASE_PROJECT_ID = 'abs-tracker-gps';
+export const FIREBASE_PROJECT_ID = 'abstracker-devices';
 
-const firebaseConfig = {
-  apiKey: 'AIzaSyCOMaptCUgp5GWJkb4_xX7c0R6IdN9USc0',
-  authDomain: 'abs-tracker-gps.firebaseapp.com',
+export const ROOT_ADMIN_EMAILS = ['abstracker@gmail.com', 'shrdevlopers@gmail.com'] as const;
+
+export const firebaseConfig = {
+  apiKey: 'AIzaSyDKFx___YKeQ7vsLF_a07b154mqYCKjz88',
+  authDomain: 'abstracker-devices.firebaseapp.com',
   projectId: FIREBASE_PROJECT_ID,
-  storageBucket: 'abs-tracker-gps.firebasestorage.app',
-  messagingSenderId: '927539383015',
-  appId: '1:927539383015:web:6d33577d5508fe8a367042',
+  storageBucket: 'abstracker-devices.firebasestorage.app',
+  messagingSenderId: '408836832967',
+  appId: '1:408836832967:web:f48e706d12b36fb85c08e2',
 };
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+const app: FirebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth: Auth = getAuth(app);
-auth.useDeviceLanguage();
+export const db: Firestore = getFirestore(app);
 
-export interface FormattedAuthError {
-  message: string;
-  code?: string;
-  rawDetail?: string;
-  isOperationNotAllowed?: boolean;
+/**
+ * Secondary Firebase App instance used exclusively by Admins to provision new
+ * employee/team logins without signing out the active Admin session.
+ */
+export function getSecondaryAuth(): Auth {
+  const name = 'admin-user-provisioning';
+  const existing = getApps().find((a) => a.name === name);
+  const secondaryApp = existing ?? initializeApp(firebaseConfig, name);
+  return getAuth(secondaryApp);
 }
 
-const AUTH_ERROR_MESSAGES: Record<string, string> = {
-  'auth/invalid-phone-number': 'Please enter a valid 10-digit mobile number (or full number with country code).',
-  'auth/missing-phone-number': 'Enter your mobile number to receive a verification code.',
-  'auth/too-many-requests': 'Too many verification attempts. Please wait a few minutes and try again.',
-  'auth/invalid-verification-code': 'Incorrect 6-digit OTP code. Please check the SMS and try again.',
-  'auth/code-expired': 'This verification code has expired. Tap Resend OTP to get a new code.',
-  'auth/session-expired': 'Your verification session expired. Please request a new OTP.',
-  'auth/unauthorized-domain':
-    'This domain is not authorized yet. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.',
-  'auth/billing-not-enabled':
-    'SMS OTP requires Blaze billing or a registered Test Phone Number in Firebase Console (abs-tracker-gps).',
-  'auth/quota-exceeded': 'SMS quota exceeded on this Firebase project. Try again later or use a Test Phone Number.',
-  'auth/captcha-check-failed': 'Verification challenge failed or expired. Please try sending the code again.',
-  'auth/missing-client-identifier': 'Verification check could not initialize. Please reload and try again.',
-  'auth/network-request-failed': 'Network error connecting to Firebase Auth. Check internet access and retry.',
+export function isRootAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const norm = email.trim().toLowerCase();
+  return ROOT_ADMIN_EMAILS.includes(norm as (typeof ROOT_ADMIN_EMAILS)[number]);
+}
+
+const EMAIL_AUTH_ERRORS: Record<string, string> = {
+  'auth/invalid-credential': 'Incorrect email address or password. Please verify your credentials.',
+  'auth/wrong-password': 'Incorrect password. Please try again.',
+  'auth/user-not-found': 'No portal account exists for this email. Contact an ABSTracker Admin.',
+  'auth/invalid-email': 'Please enter a valid email address.',
+  'auth/user-disabled': 'This account has been disabled in Firebase Authentication.',
+  'auth/too-many-requests': 'Too many failed login attempts. Please wait a few minutes before trying again.',
+  'auth/operation-not-allowed':
+    'Email/Password sign-in is disabled in Firebase Console -> Authentication -> Sign-in method (abstracker-devices).',
+  'auth/network-request-failed': 'Network error reaching Firebase. Check your internet connection.',
+  'auth/email-already-in-use': 'An authentication account with this email already exists.',
+  'auth/weak-password': 'Password must be at least 6 characters long.',
 };
 
-export function formatFirebaseAuthError(err: unknown): FormattedAuthError {
+export function formatAuthError(err: unknown): string {
   if (typeof err === 'object' && err !== null && 'code' in err) {
     const code = String((err as { code?: string }).code || '');
-    const rawMsg = 'message' in err ? String((err as { message?: string }).message || '') : '';
-    const cleanedDetail = rawMsg.replace(/^Firebase:\s*/i, '').replace(/\s*\(auth\/[^)]+\)\.?$/i, '').trim();
-
-    if (code === 'auth/operation-not-allowed') {
-      const lower = rawMsg.toLowerCase();
-      if (lower.includes('region')) {
-        return {
-          code,
-          rawDetail: cleanedDetail,
-          isOperationNotAllowed: true,
-          message: 'SMS for this country/region is blocked in Firebase. Enable India (+91) under Authentication -> Settings -> SMS region policy.',
-        };
-      }
-      return {
-        code,
-        rawDetail: cleanedDetail,
-        isOperationNotAllowed: true,
-        message: 'Firebase rejected Phone Auth for project "abs-tracker-gps" (927539383015).',
-      };
+    if (EMAIL_AUTH_ERRORS[code]) return EMAIL_AUTH_ERRORS[code];
+    if (code === 'permission-denied') {
+      return 'Firestore permission denied. Publish the provided firestore.rules in Firebase Console -> Firestore -> Rules.';
     }
-
-    if (AUTH_ERROR_MESSAGES[code]) {
-      return {
-        code,
-        rawDetail: cleanedDetail || undefined,
-        message: AUTH_ERROR_MESSAGES[code],
-      };
-    }
-
-    return {
-      code: code || undefined,
-      rawDetail: cleanedDetail || undefined,
-      message: cleanedDetail || `Authentication failed (${code.replace('auth/', '') || 'unknown'}).`,
-    };
+    if (code) return `Authentication error (${code.replace('auth/', '')}).`;
   }
-
-  if (err instanceof Error && err.message) {
-    return { message: err.message };
-  }
-  return { message: 'Authentication failed. Please try again.' };
+  if (err instanceof Error && err.message) return err.message;
+  return 'Request failed. Please try again.';
 }

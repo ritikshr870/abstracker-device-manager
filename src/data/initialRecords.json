@@ -1,6 +1,6 @@
 {
-  "seedTotal": 794,
-  "generatedAt": "2026-12-10T07:10:11.681Z",
+  "seedTotal": 795,
+  "generatedAt": "2026-12-10T08:36:32.889Z",
   "records": [
     {
       "id": "dev-864000082378436",
@@ -868,19 +868,19 @@
       "mobileNumber": "",
       "vehicleType": "",
       "vehicleNumber": "",
-      "dealerName": "Amarjeet Jee",
+      "dealerName": "",
       "simNumber": "",
       "model": "",
       "billNetwork": "",
       "paymentStatus": "",
       "esim": "Growspace",
-      "simStatus": "Active",
-      "activation": "10-12-2026",
-      "expiry": "10-12-2028",
-      "tenure": "2 yr 1d",
+      "simStatus": "Provisioned",
+      "activation": "",
+      "expiry": "",
+      "tenure": "",
       "billTenure": "2",
       "notes": "",
-      "updatedAt": "2026-12-10T06:49:04.921Z"
+      "updatedAt": "2026-12-09T12:00:00.000Z"
     },
     {
       "id": "dev-864000082410940",
@@ -1066,19 +1066,19 @@
       "mobileNumber": "",
       "vehicleType": "",
       "vehicleNumber": "",
-      "dealerName": "Amarjeet Jee",
+      "dealerName": "",
       "simNumber": "",
       "model": "",
-      "billNetwork": "V+B",
+      "billNetwork": "",
       "paymentStatus": "",
       "esim": "Growspace",
-      "simStatus": "Active",
-      "activation": "10-12-2026",
-      "expiry": "10-12-2028",
-      "tenure": "2 yr 1d",
+      "simStatus": "Provisioned",
+      "activation": "",
+      "expiry": "",
+      "tenure": "",
       "billTenure": "2",
       "notes": "",
-      "updatedAt": "2026-12-10T06:47:28.781Z"
+      "updatedAt": "2026-12-09T12:00:00.000Z"
     },
     {
       "id": "dev-864000082411039",
@@ -17468,6 +17468,28 @@
       "tenure": "1 yr 7d",
       "billTenure": "2",
       "notes": "",
+      "updatedAt": "2026-12-09T12:00:00.000Z"
+    },
+    {
+      "id": "dev-row-795",
+      "imei": "",
+      "vahanSrNo": "",
+      "customerName": "SHAILESH KUMAR",
+      "mobileNumber": "9199891407",
+      "vehicleType": "Truck",
+      "vehicleNumber": "BR45P5279",
+      "dealerName": "Nitesh JEHANABAD",
+      "simNumber": "",
+      "model": "AIS140",
+      "billNetwork": "",
+      "paymentStatus": "Due",
+      "esim": "",
+      "simStatus": "Provisioned",
+      "activation": "",
+      "expiry": "",
+      "tenure": "",
+      "billTenure": "",
+      "notes": "Added from Excel (IMEI pending assignment)",
       "updatedAt": "2026-12-09T12:00:00.000Z"
     }
   ]

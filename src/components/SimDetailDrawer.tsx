@@ -1,11 +1,14 @@
 import React from 'react';
-import { X, Pencil, Trash2, Copy, Check, Phone, CarFront, User, Store, Cpu, CheckCircle2, Power } from 'lucide-react';
-import type { SimRecord } from '../types/sim';
+import { X, Pencil, Trash2, Copy, Check, Phone, CarFront, User, Store, Cpu, CheckCircle2, Power, Activity } from 'lucide-react';
+import type { ActivityLog, SimRecord } from '../types/sim';
 import { getExpiryHealth, isRecordActive, isValidImeiLuhn } from '../utils/simHelpers';
 import { ProviderBadge, StatusBadge, BillBadge, PaymentBadge } from './Badges';
 
 interface SimDetailDrawerProps {
   record: SimRecord | null;
+  deviceLogs: ActivityLog[];
+  canEdit: boolean;
+  canDelete: boolean;
   onClose: () => void;
   onEdit: (record: SimRecord) => void;
   onDelete: (record: SimRecord) => void;
@@ -15,6 +18,9 @@ interface SimDetailDrawerProps {
 
 export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
   record,
+  deviceLogs,
+  canEdit,
+  canDelete,
   onClose,
   onEdit,
   onDelete,
@@ -102,7 +108,7 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
               <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <User className="h-3.5 w-3.5" /> Customer &amp; Payment
               </h3>
-              {record.paymentStatus.toLowerCase() === 'due' && (
+              {canEdit && record.paymentStatus.toLowerCase() === 'due' && (
                 <button
                   type="button"
                   onClick={() => onMarkPaid(record)}
@@ -225,38 +231,96 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
               <p className="text-xs whitespace-pre-wrap text-slate-700 dark:text-slate-300">{record.notes}</p>
             </section>
           )}
+
+          {/* Device Activity & Audit History */}
+          <section className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+            <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <Activity className="h-3.5 w-3.5" /> Activity &amp; Audit Trail
+            </h3>
+            {(record.lastStatusByEmail || record.updatedByEmail) && (
+              <div className="mb-3 rounded-lg bg-slate-50 p-2.5 text-[11px] text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                {record.lastStatusByEmail && (
+                  <div>
+                    Last Status Change By:{' '}
+                    <strong className="text-slate-900 dark:text-white">{record.lastStatusByEmail}</strong>
+                  </div>
+                )}
+                {record.updatedByEmail && (
+                  <div className="mt-0.5">
+                    Last Edited By:{' '}
+                    <strong className="text-slate-900 dark:text-white">
+                      {record.updatedByName || record.updatedByEmail}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            )}
+            {deviceLogs.length === 0 ? (
+              <p className="text-xs text-slate-400 dark:text-slate-500">
+                No recent operator actions recorded for this device yet.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {deviceLogs.slice(0, 10).map((log) => (
+                  <div
+                    key={log.id}
+                    className="border-l-2 border-slate-200 pl-3 text-xs dark:border-slate-700"
+                  >
+                    <div className="font-semibold text-slate-800 dark:text-slate-200">{log.summary}</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {log.actorName} ({log.actorEmail}) ·{' '}
+                      {new Date(log.createdAt).toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-5 py-3.5 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={() => onDelete(record)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-400 dark:hover:bg-rose-950/50"
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Delete
-          </button>
-          <div className="flex items-center gap-2">
+          {canDelete ? (
             <button
               type="button"
-              onClick={() => onToggleSimStatus(record)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold ${
-                isRecordActive(record)
-                  ? 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-              }`}
+              onClick={() => onDelete(record)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-400 dark:hover:bg-rose-950/50"
             >
-              <Power className="h-3.5 w-3.5" />
-              {isRecordActive(record) ? 'Mark Inactive' : 'Activate SIM'}
+              <Trash2 className="h-3.5 w-3.5" /> Delete
             </button>
-            <button
-              type="button"
-              onClick={() => onEdit(record)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600 dark:hover:bg-rose-700"
-            >
-              <Pencil className="h-3.5 w-3.5" /> Edit Record
-            </button>
-          </div>
+          ) : (
+            <span className="text-[11px] text-slate-400">
+              {canEdit ? 'Editor access' : 'Read-only viewer'}
+            </span>
+          )}
+          {canEdit && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onToggleSimStatus(record)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold ${
+                  isRecordActive(record)
+                    ? 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                }`}
+              >
+                <Power className="h-3.5 w-3.5" />
+                {isRecordActive(record) ? 'Mark Inactive' : 'Activate SIM'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onEdit(record)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600 dark:hover:bg-rose-700"
+              >
+                <Pencil className="h-3.5 w-3.5" /> Edit Record
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

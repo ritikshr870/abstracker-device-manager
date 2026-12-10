@@ -32,6 +32,8 @@ interface SimTableProps {
   pageSize: number;
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: number) => void;
+  canEdit?: boolean;
+  canDelete?: boolean;
 }
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250];
@@ -53,6 +55,8 @@ export const SimTable: React.FC<SimTableProps> = ({
   pageSize,
   onPageChange,
   onPageSizeChange,
+  canEdit = true,
+  canDelete = true,
 }) => {
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
 
@@ -319,22 +323,26 @@ export const SimTable: React.FC<SimTableProps> = ({
                         >
                           <Eye className="h-4 w-4" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onEdit(r)}
-                          title="Edit Device & Customer"
-                          className="rounded-md p-1.5 text-slate-500 hover:bg-sky-50 hover:text-sky-700 dark:text-slate-400 dark:hover:bg-sky-950/60 dark:hover:text-sky-300"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDelete(r)}
-                          title="Delete Record"
-                          className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => onEdit(r)}
+                            title="Edit Device & Customer"
+                            className="rounded-md p-1.5 text-slate-500 hover:bg-sky-50 hover:text-sky-700 dark:text-slate-400 dark:hover:bg-sky-950/60 dark:hover:text-sky-300"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => onDelete(r)}
+                            title="Delete Record"
+                            className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

@@ -1,0 +1,74 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userEmail() {
+      return isSignedIn() && request.auth.token.email != null
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isRootAdmin() {
+      return userEmail() == 'abstracker@gmail.com'
+        || userEmail() == 'shrdevlopers@gmail.com';
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isRootAdmin() || (userDocExists() && userData().active == true);
+    }
+
+    function isAdmin() {
+      return isRootAdmin() || (isActiveUser() && userData().role == 'admin');
+    }
+
+    function isEditor() {
+      return isAdmin() || (
+        isActiveUser() &&
+        userData().role in ['employee', 'supervisor']
+      );
+    }
+
+    // Team user directory (Admin manages employees/roles; users can read own profile)
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isSignedIn() && (
+        isAdmin() ||
+        (request.auth.uid == uid && isRootAdmin())
+      );
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        (
+          request.auth.uid == uid &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.active == resource.data.active
+        )
+      );
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    // Fleet devices, customer, vehicle & dealer records
+    match /devices/{deviceId} {
+      allow read: if isActiveUser();
+      allow create, update: if isEditor();
+      allow delete: if isAdmin();
+    }
+
+    // Immutable user activity & device activation audit trail
+    match /activityLogs/{logId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

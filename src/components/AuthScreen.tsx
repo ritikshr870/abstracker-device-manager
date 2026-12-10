@@ -20,7 +20,12 @@ import {
   signInWithPhoneNumber,
   type ConfirmationResult,
 } from 'firebase/auth';
-import { auth, formatFirebaseAuthError } from '../lib/firebase';
+import {
+  auth,
+  FIREBASE_PROJECT_ID,
+  formatFirebaseAuthError,
+  type FormattedAuthError,
+} from '../lib/firebase';
 
 interface AuthScreenProps {
   darkMode: boolean;
@@ -87,7 +92,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
 
   const [sending, setSending] = React.useState(false);
   const [verifying, setVerifying] = React.useState(false);
-  const [error, setError] = React.useState('');
+  const [error, setError] = React.useState<FormattedAuthError | null>(null);
   const [infoMsg, setInfoMsg] = React.useState('');
   const [resendCooldown, setResendCooldown] = React.useState(0);
 
@@ -138,7 +143,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
     const verifier = new RecaptchaVerifier(auth, targetEl, {
       size: 'invisible',
       'expired-callback': () => {
-        setError('Security check expired. Please request the code again.');
+        setError({ message: 'Security check expired. Please request the code again.' });
       },
     });
     verifierRef.current = verifier;
@@ -146,7 +151,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
   }, [clearVerifier]);
 
   const sendOtpToPhone = async (e164: string) => {
-    setError('');
+    setError(null);
     setInfoMsg('');
     setSending(true);
     try {
@@ -160,6 +165,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
       setInfoMsg(`Verification code sent to ${e164}`);
     } catch (err) {
       clearVerifier();
+      console.error('Firebase Phone Auth error:', err);
       setError(formatFirebaseAuthError(err));
     } finally {
       setSending(false);
@@ -170,7 +176,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
     e.preventDefault();
     const digits = phoneInput.replace(/\D/g, '');
     if (digits.length < 7) {
-      setError('Enter a valid mobile number (at least 10 digits for India).');
+      setError({ message: 'Enter a valid mobile number (at least 10 digits for India).' });
       return;
     }
     const e164 = buildE164Phone(countryCode, phoneInput);
@@ -181,15 +187,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
     async (code: string) => {
       if (!confirmation || verifying) return;
       if (!/^\d{6}$/.test(code)) {
-        setError('Please enter all 6 numeric digits from your SMS OTP.');
+        setError({ message: 'Please enter all 6 numeric digits from your SMS OTP.' });
         return;
       }
-      setError('');
+      setError(null);
       setVerifying(true);
       try {
         await confirmation.confirm(code);
         clearVerifier();
       } catch (err) {
+        console.error('Firebase OTP verify error:', err);
         setError(formatFirebaseAuthError(err));
       } finally {
         setVerifying(false);
@@ -267,21 +274,57 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
     }
   };
 
+  const renderErrorAlert = (err: FormattedAuthError | null) => {
+    if (!err) return null;
+    return (
+      <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+        <div className="flex items-start gap-2 font-semibold">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <span>{err.message}</span>
+            {err.rawDetail && (
+              <div className="mt-1 font-mono-num text-[11px] font-normal opacity-90">
+                {err.rawDetail}
+                {err.code ? ` (${err.code})` : ''}
+              </div>
+            )}
+          </div>
+        </div>
+        {err.isOperationNotAllowed && (
+          <ul className="mt-2.5 list-disc space-y-1 border-t border-rose-200/70 pt-2 pl-5 text-[11px] font-normal dark:border-rose-800/70">
+            <li>
+              Confirm project <strong>{FIREBASE_PROJECT_ID}</strong> (not another project) has{' '}
+              <strong>Authentication -&gt; Sign-in method -&gt; Phone</strong> saved as Enabled.
+            </li>
+            <li>
+              Under <strong>Authentication -&gt; Settings -&gt; SMS region policy</strong>, make sure{' '}
+              <strong>India (+91)</strong> is allowed.
+            </li>
+            <li>
+              Real SMS requires Firebase <strong>Blaze billing</strong>, or add a free{' '}
+              <strong>Test phone number</strong> under Phone settings.
+            </li>
+          </ul>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <div className="grid min-h-screen lg:grid-cols-12">
         {/* Left Brand Showcase Panel */}
         <aside className="relative flex flex-col justify-between overflow-hidden bg-[#0B0F19] px-6 py-8 text-white sm:px-10 lg:col-span-5 lg:py-12">
-          {/* Subtle Crimson Radial Glow */}
+          {/* Subtle Radial Accents */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -right-24 h-72 w-72 rounded-full bg-rose-600/20"
-            style={{ filter: 'blur(72px)' }}
+            className="pointer-events-none absolute -top-24 -right-24 h-80 w-80 rounded-full"
+            style={{ background: 'radial-gradient(circle, rgba(225,29,72,0.18) 0%, transparent 70%)' }}
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 -left-24 h-72 w-72 rounded-full bg-sky-600/15"
-            style={{ filter: 'blur(72px)' }}
+            className="pointer-events-none absolute -bottom-24 -left-24 h-80 w-80 rounded-full"
+            style={{ background: 'radial-gradient(circle, rgba(14,165,233,0.14) 0%, transparent 70%)' }}
           />
 
           <div className="relative z-10">
@@ -383,12 +426,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
                   Enter your mobile number below to receive a 6-digit one-time password via SMS.
                 </p>
 
-                {error && (
-                  <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span>{error}</span>
-                  </div>
-                )}
+                {renderErrorAlert(error)}
 
                 <form onSubmit={handlePhoneSubmit} className="mt-5 space-y-4">
                   <div>
@@ -416,7 +454,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
                         value={phoneInput}
                         onChange={(e) => {
                           setPhoneInput(e.target.value);
-                          if (error) setError('');
+                          if (error) setError(null);
                         }}
                         placeholder="98765 43210"
                         className="font-mono-num w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold tracking-wide text-slate-900 outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-950"
@@ -451,7 +489,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
                     clearVerifier();
                     setStep('phone');
                     setConfirmation(null);
-                    setError('');
+                    setError(null);
                     setInfoMsg('');
                   }}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
@@ -475,12 +513,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ darkMode, onToggleDarkMo
                   </div>
                 )}
 
-                {error && (
-                  <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span>{error}</span>
-                  </div>
-                )}
+                {renderErrorAlert(error)}
 
                 <form onSubmit={handleOtpSubmit} className="mt-5 space-y-5">
                   <div>

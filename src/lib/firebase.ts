@@ -1,10 +1,12 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
 
+export const FIREBASE_PROJECT_ID = 'abs-tracker-gps';
+
 const firebaseConfig = {
   apiKey: 'AIzaSyCOMaptCUgp5GWJkb4_xX7c0R6IdN9USc0',
   authDomain: 'abs-tracker-gps.firebaseapp.com',
-  projectId: 'abs-tracker-gps',
+  projectId: FIREBASE_PROJECT_ID,
   storageBucket: 'abs-tracker-gps.firebasestorage.app',
   messagingSenderId: '927539383015',
   appId: '1:927539383015:web:6d33577d5508fe8a367042',
@@ -13,6 +15,13 @@ const firebaseConfig = {
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth: Auth = getAuth(app);
 auth.useDeviceLanguage();
+
+export interface FormattedAuthError {
+  message: string;
+  code?: string;
+  rawDetail?: string;
+  isOperationNotAllowed?: boolean;
+}
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   'auth/invalid-phone-number': 'Please enter a valid 10-digit mobile number (or full number with country code).',
@@ -23,8 +32,6 @@ const AUTH_ERROR_MESSAGES: Record<string, string> = {
   'auth/session-expired': 'Your verification session expired. Please request a new OTP.',
   'auth/unauthorized-domain':
     'This domain is not authorized yet. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.',
-  'auth/operation-not-allowed':
-    'Phone sign-in is disabled. Enable the Phone provider in Firebase Console -> Authentication -> Sign-in method.',
   'auth/billing-not-enabled':
     'SMS OTP requires Blaze billing or a registered Test Phone Number in Firebase Console (abs-tracker-gps).',
   'auth/quota-exceeded': 'SMS quota exceeded on this Firebase project. Try again later or use a Test Phone Number.',
@@ -33,12 +40,47 @@ const AUTH_ERROR_MESSAGES: Record<string, string> = {
   'auth/network-request-failed': 'Network error connecting to Firebase Auth. Check internet access and retry.',
 };
 
-export function formatFirebaseAuthError(err: unknown): string {
+export function formatFirebaseAuthError(err: unknown): FormattedAuthError {
   if (typeof err === 'object' && err !== null && 'code' in err) {
     const code = String((err as { code?: string }).code || '');
-    if (AUTH_ERROR_MESSAGES[code]) return AUTH_ERROR_MESSAGES[code];
-    if (code) return `Authentication failed (${code.replace('auth/', '')}).`;
+    const rawMsg = 'message' in err ? String((err as { message?: string }).message || '') : '';
+    const cleanedDetail = rawMsg.replace(/^Firebase:\s*/i, '').replace(/\s*\(auth\/[^)]+\)\.?$/i, '').trim();
+
+    if (code === 'auth/operation-not-allowed') {
+      const lower = rawMsg.toLowerCase();
+      if (lower.includes('region')) {
+        return {
+          code,
+          rawDetail: cleanedDetail,
+          isOperationNotAllowed: true,
+          message: 'SMS for this country/region is blocked in Firebase. Enable India (+91) under Authentication -> Settings -> SMS region policy.',
+        };
+      }
+      return {
+        code,
+        rawDetail: cleanedDetail,
+        isOperationNotAllowed: true,
+        message: 'Firebase rejected Phone Auth for project "abs-tracker-gps" (927539383015).',
+      };
+    }
+
+    if (AUTH_ERROR_MESSAGES[code]) {
+      return {
+        code,
+        rawDetail: cleanedDetail || undefined,
+        message: AUTH_ERROR_MESSAGES[code],
+      };
+    }
+
+    return {
+      code: code || undefined,
+      rawDetail: cleanedDetail || undefined,
+      message: cleanedDetail || `Authentication failed (${code.replace('auth/', '') || 'unknown'}).`,
+    };
   }
-  if (err instanceof Error && err.message) return err.message;
-  return 'Authentication failed. Please try again.';
+
+  if (err instanceof Error && err.message) {
+    return { message: err.message };
+  }
+  return { message: 'Authentication failed. Please try again.' };
 }

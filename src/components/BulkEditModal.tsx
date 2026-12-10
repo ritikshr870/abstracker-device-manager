@@ -1,11 +1,12 @@
 import React from 'react';
 import { X, Layers } from 'lucide-react';
-import type { SimRecord } from '../types/sim';
+import type { PortalUser, SimRecord } from '../types/sim';
 
 interface BulkEditModalProps {
   isOpen: boolean;
   selectedCount: number;
   dealerSuggestions: string[];
+  teamUsers?: PortalUser[];
   hideFinancials?: boolean;
   onClose: () => void;
   onApply: (patch: Partial<SimRecord>) => Promise<void>;
@@ -15,11 +16,13 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
   isOpen,
   selectedCount,
   dealerSuggestions,
+  teamUsers = [],
   hideFinancials = false,
   onClose,
   onApply,
 }) => {
   const [dealerName, setDealerName] = React.useState('');
+  const [assignedEmail, setAssignedEmail] = React.useState('');
   const [paymentStatus, setPaymentStatus] = React.useState('');
   const [esim, setEsim] = React.useState('');
   const [simStatus, setSimStatus] = React.useState('');
@@ -33,6 +36,11 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
     e.preventDefault();
     const patch: Partial<SimRecord> = {};
     if (dealerName) patch.dealerName = dealerName;
+    if (assignedEmail) {
+      const staff = teamUsers.find((u) => u.email.toLowerCase() === assignedEmail.toLowerCase());
+      patch.assignedUserEmail = assignedEmail;
+      patch.assignedUserName = staff?.name || assignedEmail;
+    }
     if (paymentStatus) patch.paymentStatus = paymentStatus;
     if (esim) patch.esim = esim;
     if (simStatus) patch.simStatus = simStatus;
@@ -47,6 +55,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
     try {
       await onApply(patch);
       setDealerName('');
+      setAssignedEmail('');
       setPaymentStatus('');
       setEsim('');
       setSimStatus('');
@@ -100,6 +109,24 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
               ))}
             </datalist>
           </div>
+
+          {teamUsers.length > 0 && (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Handled By (User)</label>
+              <select
+                value={assignedEmail}
+                onChange={(e) => setAssignedEmail(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              >
+                <option value="">No change</option>
+                {teamUsers.map((u) => (
+                  <option key={u.uid} value={u.email}>
+                    {u.name} ({u.role})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             {!hideFinancials && (

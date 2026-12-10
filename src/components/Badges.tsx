@@ -26,7 +26,7 @@ export const ProviderBadge: React.FC<{ provider: string }> = ({ provider }) => {
 };
 
 export const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
-  const norm = status.trim().toLowerCase();
+  const norm = String(status || '').trim().toLowerCase();
   if (norm === 'active') {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -52,7 +52,7 @@ export const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
 };
 
 export const PaymentBadge: React.FC<{ status: string }> = ({ status }) => {
-  const norm = status.trim().toLowerCase();
+  const norm = String(status || '').trim().toLowerCase();
   if (!norm) {
     return <span className="text-xs text-slate-400 dark:text-slate-600">—</span>;
   }

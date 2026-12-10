@@ -109,6 +109,7 @@ export type ActiveView =
   | 'ledger'
   | 'analytics'
   | 'reports'
+  | 'chat'
   | 'logs'
   | 'users'
   | 'import-export';
@@ -164,4 +165,45 @@ export interface ActivityLog {
   targetDealer?: string;
   changes?: string[];
   createdAt: string;
+}
+
+export interface ChatDeviceRef {
+  id: string;
+  imei: string;
+  vehicleNumber: string;
+  customerName: string;
+  dealerName: string;
+  simStatus: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  roomId: string;
+  senderUid: string;
+  senderEmail: string;
+  senderName: string;
+  senderRole: UserRole;
+  text: string;
+  deviceRef?: ChatDeviceRef;
+  replyToText?: string;
+  replyToSender?: string;
+  createdAt: number;
+}
+
+export interface ChatPresenceUser {
+  uid: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  department?: string;
+  online: boolean;
+  lastSeen: number;
+}
+
+export interface ChatRoomMeta {
+  roomId: string;
+  lastMessage: string;
+  lastSenderEmail: string;
+  lastSenderName: string;
+  lastAt: number;
 }

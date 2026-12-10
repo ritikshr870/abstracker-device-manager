@@ -24,6 +24,8 @@ import {
   Menu,
   Copy,
   ShieldCheck,
+  MessageSquare,
+  Bell,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth, formatAuthError } from './lib/firebase';
@@ -49,9 +51,16 @@ import {
   subscribeUsers,
   updateDeviceRecord,
 } from './services/firestorePortalService';
+import {
+  registerUserPresence,
+  subscribeChatMeta,
+  subscribePresence,
+} from './services/realtimeChatService';
 import type {
   ActiveView,
   ActivityLog,
+  ChatPresenceUser,
+  ChatRoomMeta,
   DealerLedgerEntry,
   DealerProfile,
   FilterState,
@@ -61,7 +70,11 @@ import type {
   SortField,
 } from './types/sim';
 import {
+  addYearsDDMMYYYY,
+  computeTenure,
   exportRecordsToExcel,
+  getExpiryHealth,
+  getTodayDDMMYYYY,
   isRecordActive,
   isRecordAssigned,
   matchesExpiryWindow,
@@ -73,6 +86,7 @@ import { CustomersView } from './components/CustomersView';
 import { DealersView } from './components/DealersView';
 import { LedgerView } from './components/LedgerView';
 import { DailyReportView } from './components/DailyReportView';
+import { TeamChatView } from './components/TeamChatView';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { ActivityLogsView } from './components/ActivityLogsView';
 import { TeamUsersView } from './components/TeamUsersView';
@@ -102,6 +116,7 @@ const VIEW_TITLES: Record<ActiveView, string> = {
   ledger: 'Dealer Ledger & Accounts',
   analytics: 'Active & Analytics',
   reports: 'Daily Reports',
+  chat: 'Team Chat',
   logs: 'Activity Logs',
   users: 'Team & Users',
   'import-export': 'Import & Export',
@@ -117,6 +132,9 @@ export function App() {
   const [ledgerEntries, setLedgerEntries] = React.useState<DealerLedgerEntry[]>([]);
   const [activityLogs, setActivityLogs] = React.useState<ActivityLog[]>([]);
   const [teamUsers, setTeamUsers] = React.useState<PortalUser[]>([]);
+  const [presenceUsers, setPresenceUsers] = React.useState<ChatPresenceUser[]>([]);
+  const [chatMeta, setChatMeta] = React.useState<Record<string, ChatRoomMeta>>({});
+  const [alertsOpen, setAlertsOpen] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState('');
   const [cloudNeedsSync, setCloudNeedsSync] = React.useState(false);
@@ -277,12 +295,19 @@ export function App() {
       })();
     }
 
+    const unsubPresenceCleanup = registerUserPresence(portalUser);
+    const unsubPresenceList = subscribePresence((list) => setPresenceUsers(list));
+    const unsubChatMeta = subscribeChatMeta((meta) => setChatMeta(meta));
+
     return () => {
       unsubDevices();
       unsubDealers();
       if (unsubLedger) unsubLedger();
       unsubLogs();
       if (unsubUsers) unsubUsers();
+      unsubPresenceCleanup();
+      unsubPresenceList();
+      unsubChatMeta();
     };
   }, [portalUser, showToast]);
 
@@ -551,6 +576,42 @@ export function App() {
     }
   };
 
+  const handleRenewPlan = async (record: SimRecord, years: 1 | 2) => {
+    if (!portalUser || !canEdit) return;
+    const start = getTodayDDMMYYYY();
+    const end = addYearsDDMMYYYY(start, years, 0);
+    const tenure = computeTenure(start, end);
+    try {
+      await updateDeviceRecord(
+        record,
+        {
+          activation: start,
+          expiry: end,
+          tenure,
+          billTenure: String(years),
+          simStatus: 'Active',
+        },
+        portalUser,
+        records
+      );
+      showToast(`Renewed ${record.vehicleNumber || record.imei} for ${years} Year(s)`);
+    } catch (err) {
+      showToast(formatAuthError(err), 'err');
+    }
+  };
+
+  const handleInspectChatDevice = (deviceId: string, imei?: string) => {
+    const match =
+      records.find((r) => r.id === deviceId) ||
+      (imei ? records.find((r) => r.imei === imei) : undefined);
+    if (match) {
+      setDrawerRecordId(match.id);
+    } else if (imei) {
+      setActiveView('devices');
+      updateFilter('search', imei);
+    }
+  };
+
   const handleDeleteRequest = (record: SimRecord) => {
     if (!portalUser || !isAdmin) return;
     setConfirmDelete({
@@ -663,8 +724,14 @@ export function App() {
       ],
     },
     {
-      group: 'Reports & Audit',
+      group: 'Communication & Audit',
       items: [
+        {
+          id: 'chat',
+          label: 'Team Chat',
+          icon: <MessageSquare className="h-4 w-4" />,
+          badge: presenceUsers.filter((u) => u.online).length || 1,
+        },
         { id: 'reports', label: 'Daily Reports', icon: <FileBarChart2 className="h-4 w-4" />, hiddenForLimited: true },
         {
           id: 'logs',
@@ -857,6 +924,110 @@ export function App() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {/* Quick Live Team Chat */}
+            <button
+              type="button"
+              onClick={() => selectView('chat')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                activeView === 'chat'
+                  ? 'border-sky-500 bg-sky-50 text-sky-700 dark:border-sky-600 dark:bg-sky-950/50 dark:text-sky-300'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+              title="Open Team Chat"
+            >
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              </span>
+              <MessageSquare className="h-3.5 w-3.5 text-sky-500" />
+              <span className="hidden sm:inline">Chat</span>
+            </button>
+
+            {/* Expiry & Work Alerts Bell */}
+            {(() => {
+              const expiredCnt = records.filter((r) => getExpiryHealth(r.activation, r.expiry).state === 'expired').length;
+              const soon30Cnt = records.filter((r) => getExpiryHealth(r.activation, r.expiry).state === 'critical').length;
+              const dueCnt = !isLimitedWorker
+                ? records.filter((r) => String(r.paymentStatus || '').toLowerCase() === 'due').length
+                : 0;
+              const totalAlerts = expiredCnt + soon30Cnt;
+              return (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setAlertsOpen((o) => !o)}
+                    className="relative rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    title="Renewal & Payment Alerts"
+                  >
+                    <Bell className="h-4 w-4" />
+                    {totalAlerts > 0 && (
+                      <span className="font-mono-num absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
+                        {totalAlerts}
+                      </span>
+                    )}
+                  </button>
+
+                  {alertsOpen && (
+                    <div
+                      className="absolute right-0 z-40 mt-2 w-64 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+                      onMouseLeave={() => setAlertsOpen(false)}
+                    >
+                      <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Alerts Summary
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlertsOpen(false);
+                          setActiveView('devices');
+                          setFilters({ ...INITIAL_FILTERS, expiryWindow: 'expired' });
+                          setPage(1);
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700 dark:text-slate-200 dark:hover:bg-rose-950/40"
+                      >
+                        <span>Expired SIMs</span>
+                        <span className="font-mono-num rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 dark:bg-rose-950 dark:text-rose-300">
+                          {expiredCnt}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlertsOpen(false);
+                          setActiveView('devices');
+                          setFilters({ ...INITIAL_FILTERS, expiryWindow: 'soon30' });
+                          setPage(1);
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-amber-50 hover:text-amber-700 dark:text-slate-200 dark:hover:bg-amber-950/40"
+                      >
+                        <span>Expiring in 30 Days</span>
+                        <span className="font-mono-num rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+                          {soon30Cnt}
+                        </span>
+                      </button>
+                      {!isLimitedWorker && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAlertsOpen(false);
+                            setActiveView('devices');
+                            setFilters({ ...INITIAL_FILTERS, paymentStatus: 'Due' });
+                            setPage(1);
+                          }}
+                          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <span>Payment Due Accounts</span>
+                          <span className="font-mono-num rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                            {dueCnt}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {!isLimitedWorker && (
               <>
                 <button
@@ -1272,6 +1443,16 @@ export function App() {
               teamUsers={teamUsers}
               ledgerEntries={ledgerEntries}
             />
+          ) : activeView === 'chat' ? (
+            <TeamChatView
+              currentUser={portalUser}
+              presenceUsers={presenceUsers}
+              teamUsers={teamUsers}
+              chatMeta={chatMeta}
+              records={records}
+              onInspectDevice={handleInspectChatDevice}
+              onToast={showToast}
+            />
           ) : activeView === 'logs' ? (
             <ActivityLogsView
               logs={activityLogs}
@@ -1334,6 +1515,7 @@ export function App() {
         onDelete={handleDeleteRequest}
         onMarkPaid={handleMarkPaid}
         onToggleSimStatus={handleToggleSimStatus}
+        onRenewPlan={handleRenewPlan}
       />
 
       {canEdit && (
@@ -1359,6 +1541,7 @@ export function App() {
             isOpen={bulkOpen}
             selectedCount={selectedIds.size}
             dealerSuggestions={uniqueDealers}
+            teamUsers={teamUsers}
             hideFinancials={isLimitedWorker}
             onClose={() => setBulkOpen(false)}
             onApply={handleBulkApply}

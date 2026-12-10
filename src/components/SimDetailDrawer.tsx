@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Pencil, Trash2, Copy, Check, Phone, CarFront, User, Store, Cpu, CheckCircle2, Power, Activity } from 'lucide-react';
+import { X, Pencil, Trash2, Copy, Check, Phone, CarFront, User, Store, Cpu, CheckCircle2, Power, Activity, RotateCw } from 'lucide-react';
 import type { ActivityLog, SimRecord } from '../types/sim';
 import { getExpiryHealth, isRecordActive, isValidImeiLuhn } from '../utils/simHelpers';
 import { ProviderBadge, StatusBadge, BillBadge, PaymentBadge } from './Badges';
@@ -15,6 +15,7 @@ interface SimDetailDrawerProps {
   onDelete: (record: SimRecord) => void;
   onMarkPaid: (record: SimRecord) => void;
   onToggleSimStatus: (record: SimRecord) => void;
+  onRenewPlan?: (record: SimRecord, years: 1 | 2) => void;
 }
 
 export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
@@ -28,6 +29,7 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
   onDelete,
   onMarkPaid,
   onToggleSimStatus,
+  onRenewPlan,
 }) => {
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
 
@@ -329,7 +331,27 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
             </span>
           )}
           {canEdit && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onRenewPlan && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onRenewPlan(record, 1)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300"
+                    title="Renew / Activate for 1 Year from today"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" /> +1 Yr
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRenewPlan(record, 2)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300"
+                    title="Renew / Activate for 2 Years from today"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" /> +2 Yr
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => onToggleSimStatus(record)}
@@ -340,14 +362,14 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
                 }`}
               >
                 <Power className="h-3.5 w-3.5" />
-                {isRecordActive(record) ? 'Mark Inactive' : 'Activate SIM'}
+                {isRecordActive(record) ? 'Inactive' : 'Activate'}
               </button>
               <button
                 type="button"
                 onClick={() => onEdit(record)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600 dark:hover:bg-rose-700"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600 dark:hover:bg-rose-700"
               >
-                <Pencil className="h-3.5 w-3.5" /> Edit Record
+                <Pencil className="h-3.5 w-3.5" /> Edit
               </button>
             </div>
           )}

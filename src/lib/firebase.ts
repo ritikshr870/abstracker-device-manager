@@ -1,6 +1,7 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
+import { getDatabase, type Database } from 'firebase/database';
 
 export const FIREBASE_PROJECT_ID = 'abstracker-devices';
 
@@ -9,6 +10,7 @@ export const ROOT_ADMIN_EMAILS = ['abstracker@gmail.com', 'shrdevlopers@gmail.co
 export const firebaseConfig = {
   apiKey: 'AIzaSyDKFx___YKeQ7vsLF_a07b154mqYCKjz88',
   authDomain: 'abstracker-devices.firebaseapp.com',
+  databaseURL: 'https://abstracker-devices-default-rtdb.firebaseio.com',
   projectId: FIREBASE_PROJECT_ID,
   storageBucket: 'abstracker-devices.firebasestorage.app',
   messagingSenderId: '408836832967',
@@ -18,6 +20,7 @@ export const firebaseConfig = {
 const app: FirebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth: Auth = getAuth(app);
 export const db: Firestore = getFirestore(app);
+export const rtdb: Database = getDatabase(app);
 
 /**
  * Secondary Firebase App instance used exclusively by Admins to provision new

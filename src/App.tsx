@@ -100,13 +100,32 @@ import { AuthScreen } from './components/AuthScreen';
 import { DashboardSkeletonLoader, WorkspaceSplashLoader } from './components/LoadingStates';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import {
+  NotificationCenter,
+  type LocalNotificationFeedItem,
+} from './components/NotificationCenter';
+import {
   type NotificationPermissionState,
+  consumeInitialNotificationTarget,
   dispatchPushNotification,
   getNotificationPermissionState,
   initNotificationEngine,
   isNativeApp,
   requestPushPermission,
+  setSoundAlertEnabled,
 } from './services/notificationService';
+import {
+  type EdgePushPrefs,
+  type EdgePushStatus,
+  clearEdgeNotificationFeed,
+  dispatchEdgeBackgroundPush,
+  fetchEdgePushStatus,
+  getBrowserPushSubscription,
+  sendEdgeTestPush,
+  subscribeBrowserToCloudflarePush,
+  syncFleetSnapshotToEdge,
+  unsubscribeBrowserFromCloudflarePush,
+  updateEdgePushPrefs,
+} from './services/edgePushService';
 
 const INITIAL_FILTERS: FilterState = {
   search: '',
@@ -146,6 +165,9 @@ export function App() {
   const [chatMeta, setChatMeta] = React.useState<Record<string, ChatRoomMeta>>({});
   const [alertsOpen, setAlertsOpen] = React.useState(false);
   const [pushPermission, setPushPermission] = React.useState<NotificationPermissionState>('default');
+  const [edgeSubscribed, setEdgeSubscribed] = React.useState(false);
+  const [edgeStatus, setEdgeStatus] = React.useState<EdgePushStatus | null>(null);
+  const [edgeLoading, setEdgeLoading] = React.useState(false);
   const [unreadChatCount, setUnreadChatCount] = React.useState(0);
   const [requestedChatRoom, setRequestedChatRoom] = React.useState<string | undefined>(undefined);
   const [dismissedPushBanner, setDismissedPushBanner] = React.useState(false);
@@ -156,9 +178,7 @@ export function App() {
     view: ActiveView;
     roomId?: string;
   } | null>(null);
-  const [recentAlerts, setRecentAlerts] = React.useState<
-    { id: string; title: string; body: string; time: string; view?: ActiveView; roomId?: string }[]
-  >([]);
+  const [recentAlerts, setRecentAlerts] = React.useState<LocalNotificationFeedItem[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState('');
   const [cloudNeedsSync, setCloudNeedsSync] = React.useState(false);
@@ -199,6 +219,24 @@ export function App() {
   const activeViewRef = React.useRef<ActiveView>('devices');
   const activeChatRoomRef = React.useRef<string>('general');
   const bannerTimeoutRef = React.useRef<number | null>(null);
+  const lastFleetSyncAtRef = React.useRef<number>(0);
+
+  const refreshEdgeStatus = React.useCallback(async () => {
+    setEdgeLoading(true);
+    try {
+      const [status, sub] = await Promise.all([
+        fetchEdgePushStatus(),
+        getBrowserPushSubscription(),
+      ]);
+      if (status) {
+        setEdgeStatus(status);
+        setSoundAlertEnabled(status.prefs.sound !== false);
+      }
+      setEdgeSubscribed(Boolean(sub) || (status?.myDevices?.length || 0) > 0);
+    } finally {
+      setEdgeLoading(false);
+    }
+  }, []);
 
   const showLiveBanner = React.useCallback(
     (payload: { id: string; title: string; body: string; view: ActiveView; roomId?: string }) => {
@@ -221,6 +259,15 @@ export function App() {
   React.useEffect(() => {
     let cleanup: (() => void) | undefined;
     let active = true;
+
+    const launchTarget = consumeInitialNotificationTarget();
+    if (launchTarget?.view) {
+      setActiveView(launchTarget.view as ActiveView);
+      if (launchTarget.view === 'chat' && launchTarget.roomId) {
+        setRequestedChatRoom(launchTarget.roomId);
+      }
+    }
+
     void getNotificationPermissionState().then((state) => {
       if (active) setPushPermission(state);
     });
@@ -278,6 +325,9 @@ export function App() {
         setUnreadChatCount(0);
         setRecentAlerts([]);
         setLiveBanner(null);
+        setEdgeStatus(null);
+        setEdgeSubscribed(false);
+        lastFleetSyncAtRef.current = 0;
         setAuthReady(true);
         return;
       }
@@ -405,21 +455,34 @@ export function App() {
       chatMetaPrimedRef.current = true;
     }, 1500);
     const permTimer = window.setTimeout(() => {
-      if (isNativeApp()) {
-        void getNotificationPermissionState().then((state) => {
-          setPushPermission(state);
+      void getNotificationPermissionState().then(async (state) => {
+        setPushPermission(state);
+        if (isNativeApp()) {
           if (state === 'default') {
-            void requestPushPermission().then((res) => setPushPermission(res));
+            const res = await requestPushPermission();
+            setPushPermission(res);
           }
-        });
-      }
+        } else if (state === 'granted') {
+          const subRes = await subscribeBrowserToCloudflarePush(portalUser);
+          if (subRes.ok) setEdgeSubscribed(true);
+        }
+        await refreshEdgeStatus();
+      });
     }, 800);
     return () => {
       window.clearTimeout(logsTimer);
       window.clearTimeout(chatTimer);
       window.clearTimeout(permTimer);
     };
-  }, [portalUser]);
+  }, [portalUser, refreshEdgeStatus]);
+
+  React.useEffect(() => {
+    if (!portalUser || records.length === 0) return;
+    const now = Date.now();
+    if (now - lastFleetSyncAtRef.current < 5 * 60 * 1000) return;
+    lastFleetSyncAtRef.current = now;
+    void syncFleetSnapshotToEdge(records);
+  }, [portalUser, records]);
 
   React.useEffect(() => {
     if (!portalUser) return;
@@ -459,9 +522,20 @@ export function App() {
             hour: '2-digit',
             minute: '2-digit',
           });
+          const createdAt = new Date().toISOString();
           setRecentAlerts((prev) => [
-            { id: `${roomId}-${meta.lastAt}`, title, body, time, view: 'chat', roomId },
-            ...prev.slice(0, 14),
+            {
+              id: `${roomId}-${meta.lastAt}`,
+              category: 'chat',
+              title,
+              body,
+              time,
+              createdAt,
+              view: 'chat',
+              roomId,
+              unread: !isReadingThisRoom,
+            },
+            ...prev.slice(0, 24),
           ]);
           if (!isReadingThisRoom) {
             showLiveBanner({
@@ -527,9 +601,20 @@ export function App() {
         hour: '2-digit',
         minute: '2-digit',
       });
+      const category = l.action === 'PAYMENT_MARKED_PAID' ? 'payments' : 'devices';
+      const createdAt = new Date().toISOString();
       setRecentAlerts((prev) => [
-        { id: l.id, title, body, time, view: 'logs' },
-        ...prev.slice(0, 14),
+        {
+          id: l.id,
+          category,
+          title,
+          body,
+          time,
+          createdAt,
+          view: 'logs',
+          unread: true,
+        },
+        ...prev.slice(0, 24),
       ]);
       showLiveBanner({
         id: `log-${l.id}`,
@@ -547,6 +632,7 @@ export function App() {
   }, [activityLogs, portalUser, showLiveBanner]);
 
   const handleSignOut = async () => {
+    await unsubscribeBrowserFromCloudflarePush();
     if (portalUser) {
       await recordActivityLog(portalUser, {
         action: 'LOGOUT',
@@ -727,6 +813,13 @@ export function App() {
       previousName ? { previousName, matchingRecords: matching } : undefined
     );
     showToast(`Saved dealer ${payload.name}`);
+    void dispatchEdgeBackgroundPush({
+      category: 'devices',
+      title: 'Dealer Updated',
+      body: `${portalUser.name} saved dealer ${payload.name}`,
+      actorName: portalUser.name,
+      view: 'dealers',
+    });
   };
 
   const handleSaveBulkPricing = async (rate1: number, rate2: number, onlyUnpriced: boolean) => {
@@ -784,9 +877,24 @@ export function App() {
       if (!existing) throw new Error('Record no longer exists.');
       await updateDeviceRecord(existing, payload, portalUser, records);
       showToast('Device saved');
+      const label = payload.vehicleNumber || existing.vehicleNumber || existing.imei;
+      void dispatchEdgeBackgroundPush({
+        category: payload.paymentStatus === 'Paid' ? 'payments' : 'devices',
+        title: payload.simStatus === 'Active' ? 'Device Activated' : 'Device Updated',
+        body: `${portalUser.name} updated ${label}`,
+        actorName: portalUser.name,
+        view: 'devices',
+      });
     } else {
       await createDeviceRecord(payload, portalUser, records);
       showToast('Device created');
+      void dispatchEdgeBackgroundPush({
+        category: 'devices',
+        title: 'New Device Added',
+        body: `${portalUser.name} added ${payload.vehicleNumber || payload.imei || 'a device'}`,
+        actorName: portalUser.name,
+        view: 'devices',
+      });
     }
   };
 
@@ -794,7 +902,15 @@ export function App() {
     if (!portalUser || !canEdit) return;
     try {
       await updateDeviceRecord(record, { paymentStatus: 'Paid' }, portalUser, records);
-      showToast(`Marked ${record.customerName || record.vehicleNumber || record.imei} Paid`);
+      const label = record.customerName || record.vehicleNumber || record.imei;
+      showToast(`Marked ${label} Paid`);
+      void dispatchEdgeBackgroundPush({
+        category: 'payments',
+        title: 'Payment Settled',
+        body: `${portalUser.name} marked ${label} Paid`,
+        actorName: portalUser.name,
+        view: 'devices',
+      });
     } catch (err) {
       showToast(formatAuthError(err), 'err');
     }
@@ -805,7 +921,15 @@ export function App() {
     const nextStatus = isRecordActive(record) ? 'Inactive' : 'Active';
     try {
       await updateDeviceRecord(record, { simStatus: nextStatus }, portalUser, records);
-      showToast(`${record.vehicleNumber || record.customerName || record.imei} marked ${nextStatus}`);
+      const label = record.vehicleNumber || record.customerName || record.imei;
+      showToast(`${label} marked ${nextStatus}`);
+      void dispatchEdgeBackgroundPush({
+        category: 'devices',
+        title: nextStatus === 'Active' ? 'Device Activated' : 'Device Inactivated',
+        body: `${portalUser.name} set ${label} to ${nextStatus}`,
+        actorName: portalUser.name,
+        view: 'devices',
+      });
     } catch (err) {
       showToast(formatAuthError(err), 'err');
     }
@@ -829,7 +953,15 @@ export function App() {
         portalUser,
         records
       );
-      showToast(`Renewed ${record.vehicleNumber || record.imei} for ${years} Year(s)`);
+      const label = record.vehicleNumber || record.imei;
+      showToast(`Renewed ${label} for ${years} Year(s)`);
+      void dispatchEdgeBackgroundPush({
+        category: 'devices',
+        title: 'Device Plan Renewed',
+        body: `${portalUser.name} renewed ${label} (${years}Y)`,
+        actorName: portalUser.name,
+        view: 'devices',
+      });
     } catch (err) {
       showToast(formatAuthError(err), 'err');
     }
@@ -995,21 +1127,102 @@ export function App() {
   };
 
   const handleEnablePush = async () => {
+    if (!portalUser) return;
     const res = await requestPushPermission();
     setPushPermission(res);
     if (res === 'granted') {
-      showToast('Push notifications enabled');
-      await dispatchPushNotification({
-        title: 'ABSTracker Alerts Enabled',
-        body: 'Live Team Chat messages & device activity alerts are now active.',
-        tag: 'abstracker-push-enabled',
-        data: { view: activeView },
-      });
+      if (!isNativeApp()) {
+        const subRes = await subscribeBrowserToCloudflarePush(portalUser);
+        if (subRes.ok) {
+          setEdgeSubscribed(true);
+          await refreshEdgeStatus();
+          showToast('Background Web Push connected to Cloudflare');
+        } else {
+          showToast(subRes.error || 'Notifications enabled locally', 'ok');
+        }
+      } else {
+        showToast('Mobile push notifications enabled');
+      }
+      await dispatchPushNotification(
+        {
+          title: 'ABSTracker Alerts Enabled',
+          body: 'Background push notifications are active for chat and fleet updates.',
+          tag: 'abstracker-push-enabled',
+          data: { view: activeView },
+        },
+        true
+      );
     } else if (res === 'denied') {
       showToast('Notifications blocked in browser or device settings', 'err');
     } else {
       showToast('Push notifications unsupported in this browser view', 'err');
     }
+  };
+
+  const handleSendTestPush = async () => {
+    const res = await sendEdgeTestPush();
+    await refreshEdgeStatus();
+    if (res.ok && res.delivered > 0) {
+      showToast(`Background push delivered to ${res.delivered} device(s)`);
+    } else if (res.ok && res.attempted === 0) {
+      await dispatchPushNotification(
+        {
+          title: 'ABSTracker Local Alert Test',
+          body: 'Tap Enable Background Push on a web browser to test closed-tab delivery.',
+          tag: `test-${Date.now()}`,
+          data: { view: 'chat', roomId: 'general' },
+        },
+        true
+      );
+      showToast('Delivered via local/APK channel (no web subscription registered)');
+    } else {
+      showToast(res.error || 'Background delivery pending permission', 'err');
+    }
+  };
+
+  const handleUpdatePrefs = async (patch: Partial<EdgePushPrefs>) => {
+    if (typeof patch.sound === 'boolean') {
+      setSoundAlertEnabled(patch.sound);
+    }
+    const updated = await updateEdgePushPrefs(patch);
+    if (updated) {
+      setEdgeStatus((prev) => (prev ? { ...prev, prefs: updated } : prev));
+    }
+  };
+
+  const handleSendBroadcast = async (payload: {
+    title: string;
+    body: string;
+    targetEmail?: string;
+  }) => {
+    if (!portalUser) return;
+    const res = await dispatchEdgeBackgroundPush({
+      category: 'broadcast',
+      title: payload.title,
+      body: payload.body,
+      actorName: portalUser.name,
+      targetEmail: payload.targetEmail,
+      view: 'devices',
+      includeSelf: true,
+    });
+    await refreshEdgeStatus();
+    if (res.ok) {
+      showToast(`Pushed broadcast to ${res.targetedDevices ?? 0} subscribed device(s)`);
+    } else {
+      showToast('Failed to send broadcast', 'err');
+    }
+  };
+
+  const handleClearNotifications = async () => {
+    setRecentAlerts([]);
+    if (isAdmin) {
+      await clearEdgeNotificationFeed();
+      await refreshEdgeStatus();
+    }
+  };
+
+  const handleMarkAllRead = () => {
+    setRecentAlerts((prev) => prev.map((x) => ({ ...x, unread: false })));
   };
 
   if (!authReady) {
@@ -1204,177 +1417,33 @@ export function App() {
               )}
             </button>
 
-            {/* Expiry & Work Alerts Bell */}
+            {/* Notification Center Trigger Bell */}
             {(() => {
               const expiredCnt = records.filter((r) => getExpiryHealth(r.activation, r.expiry).state === 'expired').length;
               const soon30Cnt = records.filter((r) => getExpiryHealth(r.activation, r.expiry).state === 'critical').length;
-              const dueCnt = !isLimitedWorker
-                ? records.filter((r) => String(r.paymentStatus || '').toLowerCase() === 'due').length
-                : 0;
-              const totalAlerts = expiredCnt + soon30Cnt + recentAlerts.length;
+              const unreadCnt = recentAlerts.filter((a) => a.unread).length;
+              const badgeCount = unreadCnt > 0 ? unreadCnt : expiredCnt + soon30Cnt;
               return (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setAlertsOpen((o) => !o)}
-                    className="relative rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                    title="Push Alerts & Fleet Summary"
-                  >
-                    <Bell className="h-4 w-4" />
-                    {totalAlerts > 0 && (
-                      <span className="font-mono-num absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
-                        {totalAlerts > 99 ? '99+' : totalAlerts}
-                      </span>
-                    )}
-                  </button>
-
-                  {alertsOpen && (
-                    <div
-                      className="fixed inset-x-3 top-[4.25rem] z-40 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xl sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-2 sm:w-80 dark:border-slate-800 dark:bg-slate-900"
-                      onMouseLeave={() => setAlertsOpen(false)}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAlertsOpen(true);
+                    void refreshEdgeStatus();
+                  }}
+                  className="relative rounded-xl border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  title="Open Notification Center"
+                >
+                  <Bell className="h-4 w-4" />
+                  {badgeCount > 0 && (
+                    <span
+                      className={`font-mono-num absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold text-white ${
+                        unreadCnt > 0 ? 'bg-rose-600' : 'bg-amber-600'
+                      }`}
                     >
-                      <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-2 dark:border-slate-800 dark:bg-slate-800/70">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                          <BellRing
-                            className={`h-3.5 w-3.5 ${
-                              pushPermission === 'granted' ? 'text-emerald-500' : 'text-amber-500'
-                            }`}
-                          />
-                          <span>Push Alerts</span>
-                        </div>
-                        {pushPermission === 'granted' ? (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void dispatchPushNotification(
-                                  {
-                                    title: 'ABSTracker Test Notification',
-                                    body: 'Push notifications, sound, and deep-linking are active.',
-                                    tag: `test-${Date.now()}`,
-                                    data: { view: 'chat', roomId: 'general' },
-                                  },
-                                  true
-                                );
-                                showLiveBanner({
-                                  id: `test-${Date.now()}`,
-                                  title: 'Test Notification Sent',
-                                  body: 'Notification system is working for messages and activity.',
-                                  view: 'chat',
-                                  roomId: 'general',
-                                });
-                              }}
-                              className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                            >
-                              Test
-                            </button>
-                            <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                              On
-                            </span>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => void handleEnablePush()}
-                            className="rounded-lg bg-slate-900 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-slate-800 dark:bg-rose-600"
-                          >
-                            Enable
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Fleet Attention
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAlertsOpen(false);
-                          setActiveView('devices');
-                          setFilters({ ...INITIAL_FILTERS, expiryWindow: 'expired' });
-                          setPage(1);
-                        }}
-                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700 dark:text-slate-200 dark:hover:bg-rose-950/40"
-                      >
-                        <span>Expired SIMs</span>
-                        <span className="font-mono-num rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 dark:bg-rose-950 dark:text-rose-300">
-                          {expiredCnt}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAlertsOpen(false);
-                          setActiveView('devices');
-                          setFilters({ ...INITIAL_FILTERS, expiryWindow: 'soon30' });
-                          setPage(1);
-                        }}
-                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-amber-50 hover:text-amber-700 dark:text-slate-200 dark:hover:bg-amber-950/40"
-                      >
-                        <span>Expiring in 30 Days</span>
-                        <span className="font-mono-num rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-700 dark:bg-amber-950 dark:text-amber-300">
-                          {soon30Cnt}
-                        </span>
-                      </button>
-                      {!isLimitedWorker && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAlertsOpen(false);
-                            setActiveView('devices');
-                            setFilters({ ...INITIAL_FILTERS, paymentStatus: 'Due' });
-                            setPage(1);
-                          }}
-                          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                        >
-                          <span>Payment Due Accounts</span>
-                          <span className="font-mono-num rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                            {dueCnt}
-                          </span>
-                        </button>
-                      )}
-
-                      {recentAlerts.length > 0 && (
-                        <div className="mt-2 border-t border-slate-100 pt-2 dark:border-slate-800">
-                          <div className="mb-1 flex items-center justify-between px-2">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                              Live Feed
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setRecentAlerts([])}
-                              className="text-[10px] font-semibold text-sky-600 hover:underline dark:text-sky-400"
-                            >
-                              Clear
-                            </button>
-                          </div>
-                          <div className="max-h-44 space-y-1 overflow-y-auto">
-                            {recentAlerts.map((a) => (
-                              <button
-                                key={a.id}
-                                type="button"
-                                onClick={() => {
-                                  if (a.roomId) setRequestedChatRoom(a.roomId);
-                                  if (a.view) selectView(a.view);
-                                  setAlertsOpen(false);
-                                }}
-                                className="w-full rounded-xl px-2.5 py-1.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="truncate text-[11px] font-bold text-slate-800 dark:text-slate-100">
-                                    {a.title}
-                                  </span>
-                                  <span className="shrink-0 text-[9px] text-slate-400">{a.time}</span>
-                                </div>
-                                <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">{a.body}</p>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                      {badgeCount > 99 ? '99+' : badgeCount}
+                    </span>
                   )}
-                </div>
+                </button>
               );
             })()}
 
@@ -2068,6 +2137,46 @@ export function App() {
         </div>
       )}
 
+      <NotificationCenter
+        isOpen={alertsOpen}
+        onClose={() => setAlertsOpen(false)}
+        pushPermission={pushPermission}
+        edgeSubscribed={edgeSubscribed}
+        edgeStatus={edgeStatus}
+        edgeLoading={edgeLoading}
+        localFeed={recentAlerts}
+        expiredCount={records.filter((r) => getExpiryHealth(r.activation, r.expiry).state === 'expired').length}
+        soon30Count={records.filter((r) => getExpiryHealth(r.activation, r.expiry).state === 'critical').length}
+        dueCount={
+          !isLimitedWorker
+            ? records.filter((r) => String(r.paymentStatus || '').toLowerCase() === 'due').length
+            : 0
+        }
+        isAdmin={Boolean(isAdmin)}
+        isLimitedWorker={isLimitedWorker}
+        teamUsers={teamUsers}
+        onEnablePush={handleEnablePush}
+        onSendTestPush={handleSendTestPush}
+        onRefreshEdge={refreshEdgeStatus}
+        onUpdatePrefs={handleUpdatePrefs}
+        onSendBroadcast={handleSendBroadcast}
+        onClearAll={handleClearNotifications}
+        onMarkAllRead={handleMarkAllRead}
+        onSelectAlert={(view, roomId) => {
+          if (roomId) setRequestedChatRoom(roomId);
+          selectView(view);
+          setAlertsOpen(false);
+        }}
+        onSelectFleetFilter={(preset) => {
+          setAlertsOpen(false);
+          setActiveView('devices');
+          if (preset === 'expired') setFilters({ ...INITIAL_FILTERS, expiryWindow: 'expired' });
+          else if (preset === 'soon30') setFilters({ ...INITIAL_FILTERS, expiryWindow: 'soon30' });
+          else setFilters({ ...INITIAL_FILTERS, paymentStatus: 'Due' });
+          setPage(1);
+        }}
+      />
+
       <MobileBottomNav
         activeView={activeView}
         onSelectView={selectView}
@@ -2077,7 +2186,7 @@ export function App() {
         isLimitedWorker={isLimitedWorker}
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((d) => !d)}
-        pushEnabled={pushPermission === 'granted'}
+        pushEnabled={pushPermission === 'granted' && (edgeSubscribed || isNativeApp())}
         onEnablePush={() => void handleEnablePush()}
         onSignOut={() => void handleSignOut()}
         userName={portalUser.name}

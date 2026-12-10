@@ -1,0 +1,686 @@
+import {
+  type PushSubscriptionRecord,
+  type VapidKeyBundle,
+  type WebPushPayload,
+  generateVapidKeys,
+  sendEncryptedWebPush,
+} from './webpush';
+
+type NotificationCategory = 'chat' | 'devices' | 'payments' | 'expiry' | 'broadcast';
+
+interface StoredSubscriptionMeta {
+  id: string;
+  uid: string;
+  email: string;
+  name: string;
+  role: string;
+  deviceLabel: string;
+  endpointOrigin: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StoredSubscriptionFull {
+  meta: StoredSubscriptionMeta;
+  subscription: PushSubscriptionRecord;
+}
+
+interface NotificationPrefs {
+  chat: boolean;
+  devices: boolean;
+  payments: boolean;
+  expiry: boolean;
+  broadcasts: boolean;
+  sound: boolean;
+  updatedAt?: string;
+}
+
+interface FeedItem {
+  id: string;
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  actorEmail: string;
+  actorName: string;
+  targetEmail?: string;
+  view: string;
+  roomId?: string;
+  createdAt: string;
+  deliveredCount: number;
+}
+
+interface FleetSnapshot {
+  totalCount: number;
+  activeCount: number;
+  inactiveCount: number;
+  expiredCount: number;
+  soon30Count: number;
+  dueCount: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+const DEFAULT_PREFS: NotificationPrefs = {
+  chat: true,
+  devices: true,
+  payments: true,
+  expiry: true,
+  broadcasts: true,
+  sound: true,
+};
+
+const KV_VAPID_KEY = 'vapid:keys';
+const KV_SUBS_INDEX = 'subs:index';
+const KV_FEED_RECENT = 'feed:recent';
+const KV_FLEET_SNAPSHOT = 'fleet:snapshot';
+const KV_CRON_LAST_RUN = 'cron:last_run';
+const KV_CRON_LAST_ALERT = 'cron:last_alert_ms';
+const ROOT_ADMINS = new Set(['abstracker@gmail.com', 'shrdevlopers@gmail.com']);
+
+function isOriginAllowed(origin: string | null): string | null {
+  if (!origin) return null;
+  if (
+    origin === 'https://abstracker-device-manager.abstracker0.workers.dev' ||
+    origin === 'https://localhost' ||
+    origin === 'capacitor://localhost' ||
+    origin === 'ionic://localhost' ||
+    /^http:\/\/localhost(:\d+)?$/.test(origin) ||
+    /^http:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)
+  ) {
+    return origin;
+  }
+  return null;
+}
+
+function buildCorsHeaders(request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin');
+  const allowed = isOriginAllowed(origin);
+  if (!allowed) return {};
+  return {
+    'Access-Control-Allow-Origin': allowed,
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+}
+
+function jsonResponse(
+  request: Request,
+  body: unknown,
+  status = 200
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...buildCorsHeaders(request),
+    },
+  });
+}
+
+async function hashEndpoint(endpoint: string): Promise<string> {
+  const bytes = new TextEncoder().encode(endpoint);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .slice(0, 12)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function getOrCreateVapidKeys(env: Env): Promise<VapidKeyBundle> {
+  const cached = await env.PUSH_KV.get<VapidKeyBundle>(KV_VAPID_KEY, 'json');
+  if (cached?.publicKey && cached?.privateJwk) {
+    return cached;
+  }
+  const fresh = await generateVapidKeys();
+  await env.PUSH_KV.put(KV_VAPID_KEY, JSON.stringify(fresh));
+  console.log(JSON.stringify({ event: 'vapid_keys_initialized', createdAt: fresh.createdAt }));
+  return fresh;
+}
+
+async function verifyFirebaseAuth(
+  request: Request,
+  env: Env
+): Promise<{ uid: string; email: string; displayName: string } | null> {
+  const authHeader = request.headers.get('Authorization') || '';
+  if (!authHeader.startsWith('Bearer ')) return null;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length > 8192) return null;
+
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(env.FIREBASE_API_KEY)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        displayName?: string;
+        disabled?: boolean;
+      }>;
+    };
+    const u = data.users?.[0];
+    if (!u || u.disabled || !u.localId || !u.email) return null;
+    return {
+      uid: u.localId,
+      email: u.email.trim().toLowerCase(),
+      displayName: u.displayName || u.email.split('@')[0],
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function getSubsIndex(env: Env): Promise<StoredSubscriptionMeta[]> {
+  const list = await env.PUSH_KV.get<StoredSubscriptionMeta[]>(KV_SUBS_INDEX, 'json');
+  return Array.isArray(list) ? list : [];
+}
+
+async function getUserPrefs(env: Env, email: string): Promise<NotificationPrefs> {
+  const saved = await env.PUSH_KV.get<Partial<NotificationPrefs>>(`prefs:${email.toLowerCase()}`, 'json');
+  return { ...DEFAULT_PREFS, ...(saved || {}) };
+}
+
+async function appendFeedItem(env: Env, item: FeedItem): Promise<void> {
+  const existing = (await env.PUSH_KV.get<FeedItem[]>(KV_FEED_RECENT, 'json')) || [];
+  const next = [item, ...existing.filter((x) => x.id !== item.id)].slice(0, 60);
+  await env.PUSH_KV.put(KV_FEED_RECENT, JSON.stringify(next));
+}
+
+function isCategoryEnabled(prefs: NotificationPrefs, cat: NotificationCategory): boolean {
+  if (cat === 'chat') return prefs.chat;
+  if (cat === 'payments') return prefs.payments;
+  if (cat === 'expiry') return prefs.expiry;
+  if (cat === 'broadcast') return prefs.broadcasts;
+  return prefs.devices;
+}
+
+async function fanoutWebPush(
+  env: Env,
+  targets: StoredSubscriptionMeta[],
+  payload: WebPushPayload
+): Promise<{
+  attempted: number;
+  delivered: number;
+  removedExpired: number;
+  results: Array<{ id: string; deviceLabel: string; status: number; ok: boolean; error?: string }>;
+}> {
+  if (targets.length === 0) {
+    return { attempted: 0, delivered: 0, removedExpired: 0, results: [] };
+  }
+
+  const vapid = await getOrCreateVapidKeys(env);
+  const expiredIds = new Set<string>();
+  const results: Array<{ id: string; deviceLabel: string; status: number; ok: boolean; error?: string }> = [];
+  let delivered = 0;
+
+  await Promise.allSettled(
+    targets.map(async (meta) => {
+      const full = await env.PUSH_KV.get<StoredSubscriptionFull>(`sub:${meta.id}`, 'json');
+      if (!full?.subscription?.endpoint || !full.subscription.keys?.p256dh) {
+        expiredIds.add(meta.id);
+        return;
+      }
+
+      const sendRes = await sendEncryptedWebPush(
+        full.subscription,
+        payload,
+        vapid,
+        env.VAPID_SUBJECT
+      );
+
+      results.push({
+        id: meta.id,
+        deviceLabel: meta.deviceLabel,
+        status: sendRes.status,
+        ok: sendRes.ok,
+        error: sendRes.error,
+      });
+
+      if (sendRes.ok) delivered += 1;
+      if (sendRes.gone) expiredIds.add(meta.id);
+    })
+  );
+
+  if (expiredIds.size > 0) {
+    const currentIndex = await getSubsIndex(env);
+    const cleaned = currentIndex.filter((item) => !expiredIds.has(item.id));
+    await env.PUSH_KV.put(KV_SUBS_INDEX, JSON.stringify(cleaned));
+    await Promise.allSettled(
+      Array.from(expiredIds).map((id) => env.PUSH_KV.delete(`sub:${id}`))
+    );
+  }
+
+  console.log(
+    JSON.stringify({
+      event: 'webpush_fanout',
+      category: payload.category || 'general',
+      attempted: targets.length,
+      delivered,
+      removedExpired: expiredIds.size,
+    })
+  );
+
+  return {
+    attempted: targets.length,
+    delivered,
+    removedExpired: expiredIds.size,
+    results,
+  };
+}
+
+function summarizeDeviceLabel(ua: string, hint?: string): string {
+  if (hint && hint.trim()) return hint.trim().slice(0, 64);
+  if (/Android/i.test(ua)) return 'Android Browser';
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS Safari';
+  if (/Edg\//i.test(ua)) return 'Desktop Edge';
+  if (/Chrome/i.test(ua)) return 'Desktop Chrome';
+  if (/Firefox/i.test(ua)) return 'Firefox';
+  return 'Web Device';
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: buildCorsHeaders(request) });
+    }
+
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/')) {
+      return env.ASSETS.fetch(request);
+    }
+
+    try {
+      // 1. Public Health Check
+      if (request.method === 'GET' && url.pathname === '/api/push/health') {
+        const [subs, lastCron] = await Promise.all([
+          getSubsIndex(env),
+          env.PUSH_KV.get<Record<string, unknown>>(KV_CRON_LAST_RUN, 'json'),
+        ]);
+        return jsonResponse(request, {
+          ok: true,
+          worker: 'abstracker-device-manager',
+          subscriptionCount: subs.length,
+          lastCron,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      // 2. Public VAPID Public Key
+      if (request.method === 'GET' && url.pathname === '/api/push/vapid-public-key') {
+        const keys = await getOrCreateVapidKeys(env);
+        return jsonResponse(request, {
+          publicKey: keys.publicKey,
+          subject: env.VAPID_SUBJECT,
+        });
+      }
+
+      // All remaining /api/push/* routes require verified Firebase token
+      const user = await verifyFirebaseAuth(request, env);
+      if (!user) {
+        return jsonResponse(request, { error: 'Authentication required' }, 401);
+      }
+
+      // 3. Get Push Status, Devices, Preferences & Inbox
+      if (request.method === 'GET' && url.pathname === '/api/push/status') {
+        const [subs, prefs, feed, lastCron, snapshot] = await Promise.all([
+          getSubsIndex(env),
+          getUserPrefs(env, user.email),
+          env.PUSH_KV.get<FeedItem[]>(KV_FEED_RECENT, 'json'),
+          env.PUSH_KV.get<Record<string, unknown>>(KV_CRON_LAST_RUN, 'json'),
+          env.PUSH_KV.get<FleetSnapshot>(KV_FLEET_SNAPSHOT, 'json'),
+        ]);
+
+        const myDevices = subs.filter((s) => s.email === user.email);
+        const visibleFeed = (Array.isArray(feed) ? feed : []).filter(
+          (item) => !item.targetEmail || item.targetEmail === user.email || item.actorEmail === user.email
+        );
+
+        return jsonResponse(request, {
+          ok: true,
+          userEmail: user.email,
+          myDevices,
+          teamDevicesCount: subs.length,
+          teamSubscribedUsersCount: new Set(subs.map((s) => s.email)).size,
+          prefs,
+          feed: visibleFeed.slice(0, 40),
+          lastCron,
+          fleetSnapshot: snapshot,
+        });
+      }
+
+      // 4. Register / Refresh PushSubscription in Cloudflare KV
+      if (request.method === 'POST' && url.pathname === '/api/push/subscribe') {
+        const body = (await request.json()) as {
+          subscription?: PushSubscriptionRecord;
+          userName?: string;
+          userRole?: string;
+          deviceLabel?: string;
+        };
+        const sub = body.subscription;
+        if (!sub?.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) {
+          return jsonResponse(request, { error: 'Invalid PushSubscription payload' }, 400);
+        }
+
+        const id = await hashEndpoint(sub.endpoint);
+        const now = new Date().toISOString();
+        const ua = request.headers.get('User-Agent') || '';
+        const endpointOrigin = new URL(sub.endpoint).origin;
+
+        const existingIndex = await getSubsIndex(env);
+        const prevMeta = existingIndex.find((item) => item.id === id);
+
+        const meta: StoredSubscriptionMeta = {
+          id,
+          uid: user.uid,
+          email: user.email,
+          name: (body.userName || user.displayName).slice(0, 64),
+          role: (body.userRole || (ROOT_ADMINS.has(user.email) ? 'admin' : 'employee')).slice(0, 24),
+          deviceLabel: summarizeDeviceLabel(ua, body.deviceLabel),
+          endpointOrigin,
+          createdAt: prevMeta?.createdAt || now,
+          updatedAt: now,
+        };
+
+        await env.PUSH_KV.put(
+          `sub:${id}`,
+          JSON.stringify({ meta, subscription: sub } satisfies StoredSubscriptionFull)
+        );
+
+        const nextIndex = [meta, ...existingIndex.filter((item) => item.id !== id)].slice(0, 250);
+        await env.PUSH_KV.put(KV_SUBS_INDEX, JSON.stringify(nextIndex));
+
+        return jsonResponse(request, {
+          ok: true,
+          id,
+          deviceLabel: meta.deviceLabel,
+          myDevicesCount: nextIndex.filter((x) => x.email === user.email).length,
+          teamDevicesCount: nextIndex.length,
+        });
+      }
+
+      // 5. Unsubscribe Push Endpoint
+      if (request.method === 'POST' && url.pathname === '/api/push/unsubscribe') {
+        const body = (await request.json().catch(() => ({}))) as { endpoint?: string; id?: string };
+        const id = body.id || (body.endpoint ? await hashEndpoint(body.endpoint) : '');
+        if (!id) {
+          return jsonResponse(request, { error: 'Missing endpoint or id' }, 400);
+        }
+        const index = await getSubsIndex(env);
+        const target = index.find((x) => x.id === id);
+        if (target && target.email !== user.email && !ROOT_ADMINS.has(user.email)) {
+          return jsonResponse(request, { error: 'Forbidden' }, 403);
+        }
+        const nextIndex = index.filter((x) => x.id !== id);
+        await env.PUSH_KV.put(KV_SUBS_INDEX, JSON.stringify(nextIndex));
+        await env.PUSH_KV.delete(`sub:${id}`);
+        return jsonResponse(request, { ok: true });
+      }
+
+      // 6. Save User Notification Category Preferences
+      if (request.method === 'PATCH' && url.pathname === '/api/push/preferences') {
+        const patch = (await request.json()) as Partial<NotificationPrefs>;
+        const current = await getUserPrefs(env, user.email);
+        const updated: NotificationPrefs = {
+          chat: typeof patch.chat === 'boolean' ? patch.chat : current.chat,
+          devices: typeof patch.devices === 'boolean' ? patch.devices : current.devices,
+          payments: typeof patch.payments === 'boolean' ? patch.payments : current.payments,
+          expiry: typeof patch.expiry === 'boolean' ? patch.expiry : current.expiry,
+          broadcasts: typeof patch.broadcasts === 'boolean' ? patch.broadcasts : current.broadcasts,
+          sound: typeof patch.sound === 'boolean' ? patch.sound : current.sound,
+          updatedAt: new Date().toISOString(),
+        };
+        await env.PUSH_KV.put(`prefs:${user.email}`, JSON.stringify(updated));
+        return jsonResponse(request, { ok: true, prefs: updated });
+      }
+
+      // 7. Dispatch Background Push Notification + Record in Edge Feed
+      if (request.method === 'POST' && url.pathname === '/api/push/dispatch') {
+        const body = (await request.json()) as {
+          category?: NotificationCategory;
+          title?: string;
+          body?: string;
+          tag?: string;
+          actorName?: string;
+          targetEmail?: string;
+          view?: string;
+          roomId?: string;
+          includeSelf?: boolean;
+        };
+
+        const category: NotificationCategory = body.category || 'devices';
+        const title = String(body.title || 'ABSTracker Alert').trim().slice(0, 120);
+        const msgBody = String(body.body || '').trim().slice(0, 320);
+        if (!title || !msgBody) {
+          return jsonResponse(request, { error: 'Title and body are required' }, 400);
+        }
+
+        const targetEmail = body.targetEmail ? body.targetEmail.trim().toLowerCase() : undefined;
+        const subs = await getSubsIndex(env);
+
+        const uniqueEmails = Array.from(new Set(subs.map((s) => s.email)));
+        const prefsMap = new Map<string, NotificationPrefs>();
+        await Promise.all(
+          uniqueEmails.map(async (em) => {
+            prefsMap.set(em, await getUserPrefs(env, em));
+          })
+        );
+
+        const eligible = subs.filter((s) => {
+          if (targetEmail) {
+            if (s.email !== targetEmail) return false;
+          } else if (!body.includeSelf && s.email === user.email) {
+            return false;
+          }
+          const prefs = prefsMap.get(s.email) || DEFAULT_PREFS;
+          return isCategoryEnabled(prefs, category);
+        });
+
+        const feedItem: FeedItem = {
+          id: body.tag || `edge-${crypto.randomUUID()}`,
+          category,
+          title,
+          body: msgBody,
+          actorEmail: user.email,
+          actorName: (body.actorName || user.displayName).slice(0, 64),
+          targetEmail,
+          view: body.view || 'devices',
+          roomId: body.roomId,
+          createdAt: new Date().toISOString(),
+          deliveredCount: eligible.length,
+        };
+
+        const payload: WebPushPayload = {
+          title,
+          body: msgBody,
+          tag: feedItem.id,
+          category,
+          data: {
+            view: feedItem.view,
+            roomId: feedItem.roomId,
+            url: `/?notifView=${encodeURIComponent(feedItem.view)}${feedItem.roomId ? `&notifRoom=${encodeURIComponent(feedItem.roomId)}` : ''}`,
+          },
+        };
+
+        ctx.waitUntil(
+          Promise.all([
+            appendFeedItem(env, feedItem),
+            fanoutWebPush(env, eligible, payload),
+          ])
+        );
+
+        return jsonResponse(request, {
+          ok: true,
+          feedId: feedItem.id,
+          targetedDevices: eligible.length,
+        }, 202);
+      }
+
+      // 8. Clear Edge Alert Feed (Admin only or clears empty acknowledgment)
+      if (request.method === 'DELETE' && url.pathname === '/api/push/feed') {
+        if (!ROOT_ADMINS.has(user.email)) {
+          return jsonResponse(request, { error: 'Only admins can clear global alert history' }, 403);
+        }
+        await env.PUSH_KV.put(KV_FEED_RECENT, JSON.stringify([]));
+        return jsonResponse(request, { ok: true });
+      }
+
+      // 9. Send Synchronous Real Web Push Test to Caller's Registered Devices
+      if (request.method === 'POST' && url.pathname === '/api/push/test') {
+        const subs = await getSubsIndex(env);
+        const mine = subs.filter((s) => s.email === user.email);
+        const testPayload: WebPushPayload = {
+          title: 'ABSTracker Edge Push Verified',
+          body: `Background push delivered via Cloudflare Workers at ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}.`,
+          tag: `test-${Date.now()}`,
+          category: 'broadcast',
+          data: {
+            view: 'chat',
+            roomId: 'general',
+            url: '/?notifView=chat&notifRoom=general',
+          },
+        };
+
+        const result = await fanoutWebPush(env, mine, testPayload);
+        await appendFeedItem(env, {
+          id: testPayload.tag,
+          category: 'broadcast',
+          title: testPayload.title,
+          body: testPayload.body,
+          actorEmail: user.email,
+          actorName: user.displayName,
+          targetEmail: user.email,
+          view: 'chat',
+          roomId: 'general',
+          createdAt: new Date().toISOString(),
+          deliveredCount: result.delivered,
+        });
+
+        return jsonResponse(request, {
+          ok: true,
+          ...result,
+        });
+      }
+
+      // 10. Sync Lightweight Fleet Expiry Snapshot for Automated Cron Background Alerts
+      if (request.method === 'PUT' && url.pathname === '/api/push/fleet-snapshot') {
+        const snap = (await request.json()) as Partial<FleetSnapshot>;
+        const record: FleetSnapshot = {
+          totalCount: Number(snap.totalCount) || 0,
+          activeCount: Number(snap.activeCount) || 0,
+          inactiveCount: Number(snap.inactiveCount) || 0,
+          expiredCount: Number(snap.expiredCount) || 0,
+          soon30Count: Number(snap.soon30Count) || 0,
+          dueCount: Number(snap.dueCount) || 0,
+          updatedBy: user.email,
+          updatedAt: new Date().toISOString(),
+        };
+        await env.PUSH_KV.put(KV_FLEET_SNAPSHOT, JSON.stringify(record));
+        return jsonResponse(request, { ok: true, snapshot: record });
+      }
+
+      return jsonResponse(request, { error: 'API route not found' }, 404);
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: 'worker_error',
+          path: url.pathname,
+          message: err instanceof Error ? err.message : 'Unexpected failure',
+        })
+      );
+      return jsonResponse(request, { error: 'Internal Worker error' }, 500);
+    }
+  },
+
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      (async () => {
+        const snapshot = await env.PUSH_KV.get<FleetSnapshot>(KV_FLEET_SNAPSHOT, 'json');
+        const nowMs = Date.now();
+        const lastAlertMs = Number((await env.PUSH_KV.get(KV_CRON_LAST_ALERT)) || '0');
+
+        if (!snapshot || (snapshot.expiredCount === 0 && snapshot.soon30Count === 0)) {
+          await env.PUSH_KV.put(
+            KV_CRON_LAST_RUN,
+            JSON.stringify({
+              ranAt: new Date(nowMs).toISOString(),
+              cron: controller.cron,
+              status: 'idle_no_expiry_alerts',
+              delivered: 0,
+            })
+          );
+          return;
+        }
+
+        // Send automated scheduled alert at most once every 11 hours to avoid repeat spam
+        if (nowMs - lastAlertMs < 11 * 3600 * 1000) {
+          await env.PUSH_KV.put(
+            KV_CRON_LAST_RUN,
+            JSON.stringify({
+              ranAt: new Date(nowMs).toISOString(),
+              cron: controller.cron,
+              status: 'cooldown_skipped',
+              delivered: 0,
+            })
+          );
+          return;
+        }
+
+        const subs = await getSubsIndex(env);
+        const eligible: StoredSubscriptionMeta[] = [];
+        for (const sub of subs) {
+          const prefs = await getUserPrefs(env, sub.email);
+          if (prefs.expiry) eligible.push(sub);
+        }
+
+        const summaryParts: string[] = [];
+        if (snapshot.expiredCount > 0) summaryParts.push(`${snapshot.expiredCount} expired SIMs`);
+        if (snapshot.soon30Count > 0) summaryParts.push(`${snapshot.soon30Count} expiring within 30d`);
+        if (snapshot.dueCount > 0) summaryParts.push(`${snapshot.dueCount} due accounts`);
+
+        const payload: WebPushPayload = {
+          title: 'Fleet Renewal Digest — ABSTracker',
+          body: summaryParts.join(' · ') || 'Review SIM renewals in Devices dashboard.',
+          tag: `cron-expiry-${Math.floor(nowMs / (6 * 3600 * 1000))}`,
+          category: 'expiry',
+          data: {
+            view: 'devices',
+            url: '/?notifView=devices',
+          },
+        };
+
+        const out = await fanoutWebPush(env, eligible, payload);
+        await env.PUSH_KV.put(KV_CRON_LAST_ALERT, String(nowMs));
+        await appendFeedItem(env, {
+          id: payload.tag,
+          category: 'expiry',
+          title: payload.title,
+          body: payload.body,
+          actorEmail: 'system@abstracker.in',
+          actorName: 'Scheduled Monitor',
+          view: 'devices',
+          createdAt: new Date(nowMs).toISOString(),
+          deliveredCount: out.delivered,
+        });
+        await env.PUSH_KV.put(
+          KV_CRON_LAST_RUN,
+          JSON.stringify({
+            ranAt: new Date(nowMs).toISOString(),
+            cron: controller.cron,
+            status: 'dispatched',
+            attempted: out.attempted,
+            delivered: out.delivered,
+          })
+        );
+      })()
+    );
+  },
+} satisfies ExportedHandler<Env>;

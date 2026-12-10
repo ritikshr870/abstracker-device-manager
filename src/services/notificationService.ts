@@ -19,14 +19,37 @@ export interface AppNotificationPayload {
 let swReg: ServiceWorkerRegistration | null = null;
 let channelReady = false;
 let nextNotifId = Math.floor(Date.now() % 1_000_000) + 100;
+const SOUND_KEY = 'abstracker-sound-alerts';
 const dispatchedTags = new Set<string>();
+
+export function isSoundAlertEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  return localStorage.getItem(SOUND_KEY) !== 'off';
+}
+
+export function setSoundAlertEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(SOUND_KEY, enabled ? 'on' : 'off');
+}
+
+export function consumeInitialNotificationTarget(): { view?: string; roomId?: string } | null {
+  if (typeof window === 'undefined') return null;
+  const url = new URL(window.location.href);
+  const view = url.searchParams.get('notifView') || undefined;
+  const roomId = url.searchParams.get('notifRoom') || undefined;
+  if (!view && !roomId) return null;
+  url.searchParams.delete('notifView');
+  url.searchParams.delete('notifRoom');
+  window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+  return { view, roomId };
+}
 
 export function isNativeApp(): boolean {
   return Capacitor.isNativePlatform();
 }
 
 function playSubtleChime(): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isSoundAlertEnabled()) return;
   try {
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       navigator.vibrate([90, 40, 90]);

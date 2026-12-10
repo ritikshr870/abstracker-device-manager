@@ -1,15 +1,33 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "abstracker-device-manager",
-  "compatibility_date": "2026-12-09",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "./worker/index.ts",
   "observability": {
     "enabled": true,
     "traces": {
       "enabled": true
     }
   },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "abstracker-devices",
+    "FIREBASE_API_KEY": "AIzaSyDKFx___YKeQ7vsLF_a07b154mqYCKjz88",
+    "VAPID_SUBJECT": "mailto:alerts@abstracker.in"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "PUSH_KV",
+      "id": "be2b3327dbc74dbeb169d111946b5639"
+    }
+  ],
+  "triggers": {
+    "crons": ["0 */6 * * *"]
+  },
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
   }
 }

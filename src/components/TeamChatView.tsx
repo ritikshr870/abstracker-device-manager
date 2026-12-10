@@ -35,6 +35,7 @@ import {
   subscribeChatMessages,
   subscribeTypingIndicators,
 } from '../services/realtimeChatService';
+import { dispatchEdgeBackgroundPush } from '../services/edgePushService';
 
 interface TeamChatViewProps {
   currentUser: PortalUser;
@@ -281,6 +282,24 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({
         replyToText: replyingTo?.text,
         replyToSender: replyingTo?.sender,
       });
+
+      const bodyPreview =
+        textToSend ||
+        (attachedDevice ? `Shared device ${attachedDevice.vehicleNumber || attachedDevice.imei}` : 'New message');
+
+      void dispatchEdgeBackgroundPush({
+        category: 'chat',
+        title: activeDirectContact
+          ? `Direct Message from ${currentUser.name}`
+          : `${currentUser.name} · #${activeChannel?.name || 'Team General'}`,
+        body: bodyPreview,
+        tag: `chat-${activeRoomId}-${Date.now()}`,
+        actorName: currentUser.name,
+        targetEmail: activeDirectContact?.email,
+        view: 'chat',
+        roomId: activeRoomId,
+      });
+
       if (overrideText === undefined) setDraft('');
       setAttachedDevice(null);
       setReplyingTo(null);

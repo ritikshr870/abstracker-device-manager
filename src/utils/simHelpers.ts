@@ -1,5 +1,12 @@
 import * as XLSX from 'xlsx';
-import type { SimRecord, ExpiryFilter, SortField, SortDirection } from '../types/sim';
+import type {
+  DealerLedgerEntry,
+  DealerProfile,
+  ExpiryFilter,
+  SimRecord,
+  SortDirection,
+  SortField,
+} from '../types/sim';
 
 /** Clean raw spreadsheet or user string values, stripping Excel NaN/null artifacts. */
 export function cleanFieldValue(val: unknown): string {
@@ -372,4 +379,231 @@ export async function parseSpreadsheetFile(file: File): Promise<Partial<SimRecor
     });
   }
   return results;
+}
+
+export function formatINR(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(safe);
+}
+
+export function getLocalIsoDate(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function resolveDeviceBillAmount(
+  record: SimRecord,
+  dealerMap: Map<string, DealerProfile>
+): number {
+  const custom = Number(record.deviceAmount);
+  if (record.deviceAmount !== undefined && record.deviceAmount !== '' && Number.isFinite(custom) && custom >= 0) {
+    return custom;
+  }
+  const dealer = record.dealerName ? dealerMap.get(record.dealerName.toLowerCase()) : undefined;
+  if (!dealer) return 0;
+  if (record.billTenure === '1') return Number(dealer.rate1Year) || 0;
+  if (record.billTenure === '2') return Number(dealer.rate2Year) || 0;
+  return 0;
+}
+
+export interface DailyReportRowExport {
+  date: string;
+  customerName: string;
+  mobileNumber: string;
+  vehicleNumber: string;
+  imei: string;
+  dealerName: string;
+  dealerPhone: string;
+  userHandledBy: string;
+  planTenure: string;
+  rateAmount: number;
+  paymentStatus: string;
+  simStatus: string;
+  activation: string;
+  expiry: string;
+  actionSummary: string;
+}
+
+export function exportDailyReportExcel(
+  rows: DailyReportRowExport[],
+  meta: {
+    startDate: string;
+    endDate: string;
+    dealerLabel: string;
+    userLabel: string;
+    totalBilled: number;
+    ledgerCollected: number;
+  },
+  filename: string
+): void {
+  const summaryRows = [
+    { Metric: 'Report Period', Value: `${meta.startDate} to ${meta.endDate}` },
+    { Metric: 'Dealer Filter', Value: meta.dealerLabel },
+    { Metric: 'User / Staff Filter', Value: meta.userLabel },
+    { Metric: 'Total Devices Matched', Value: String(rows.length) },
+    { Metric: 'Total Billed Value (INR)', Value: String(meta.totalBilled) },
+    { Metric: 'Ledger Payments Collected (INR)', Value: String(meta.ledgerCollected) },
+  ];
+
+  const detailRows = rows.map((r) => ({
+    Date: r.date,
+    'Customer Name': r.customerName,
+    'Customer Phone': r.mobileNumber,
+    'Vehicle No': r.vehicleNumber,
+    IMEI: r.imei,
+    Dealer: r.dealerName,
+    'Dealer Phone': r.dealerPhone,
+    'User / Staff': r.userHandledBy,
+    Plan: r.planTenure,
+    'Amount (INR)': r.rateAmount,
+    Payment: r.paymentStatus,
+    'SIM Status': r.simStatus,
+    Activation: r.activation,
+    Expiry: r.expiry,
+    Notes: r.actionSummary,
+  }));
+
+  const wb = XLSX.utils.book_new();
+  const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+  wsSummary['!cols'] = [{ wch: 30 }, { wch: 34 }];
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
+
+  const wsDetails = XLSX.utils.json_to_sheet(detailRows);
+  wsDetails['!cols'] = [
+    { wch: 13 },
+    { wch: 22 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 22 },
+    { wch: 10 },
+    { wch: 13 },
+    { wch: 11 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 28 },
+  ];
+  const range = XLSX.utils.decode_range(wsDetails['!ref'] || 'A1');
+  for (let R = 1; R <= range.e.r; R++) {
+    for (const C of [2, 4, 6]) {
+      const addr = XLSX.utils.encode_cell({ r: R, c: C });
+      if (wsDetails[addr]) {
+        wsDetails[addr].t = 's';
+        wsDetails[addr].v = String(wsDetails[addr].v);
+        wsDetails[addr].z = '@';
+      }
+    }
+  }
+  XLSX.utils.book_append_sheet(wb, wsDetails, 'Daily Report');
+  XLSX.writeFile(wb, filename);
+}
+
+export interface DealerStatementLine {
+  date: string;
+  particulars: string;
+  kind: string;
+  modeOrRate: string;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+}
+
+export function exportDealerLedgerExcel(
+  dealerName: string,
+  lines: DealerStatementLine[],
+  filename: string
+): void {
+  const rows = lines.map((l) => ({
+    Date: l.date,
+    Particulars: l.particulars,
+    Type: l.kind,
+    'Rate / Mode': l.modeOrRate,
+    'Debit (INR)': l.debit || 0,
+    'Credit (INR)': l.credit || 0,
+    'Balance (INR)': l.runningBalance,
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows);
+  ws['!cols'] = [
+    { wch: 13 },
+    { wch: 36 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 15 },
+  ];
+  const wb = XLSX.utils.book_new();
+  const safeSheet = dealerName.slice(0, 28).replace(/[\\/?*[\]]/g, '') || 'Dealer Ledger';
+  XLSX.utils.book_append_sheet(wb, ws, safeSheet);
+  XLSX.writeFile(wb, filename);
+}
+
+export function computeDealerAccountStats(
+  dealerName: string,
+  profile: DealerProfile | undefined,
+  records: SimRecord[],
+  ledgerEntries: DealerLedgerEntry[]
+) {
+  const lower = dealerName.toLowerCase();
+  const matchingDevices = records.filter((r) => (r.dealerName || '').toLowerCase() === lower);
+  const bill1Count = matchingDevices.filter((r) => r.billTenure === '1').length;
+  const bill2Count = matchingDevices.filter((r) => r.billTenure === '2').length;
+
+  const rate1 = Number(profile?.rate1Year) || 0;
+  const rate2 = Number(profile?.rate2Year) || 0;
+  const openingBalance = Number(profile?.openingBalance) || 0;
+
+  let deviceBillingTotal = 0;
+  for (const r of matchingDevices) {
+    const custom = Number(r.deviceAmount);
+    if (r.deviceAmount !== undefined && r.deviceAmount !== '' && Number.isFinite(custom) && custom >= 0) {
+      deviceBillingTotal += custom;
+    } else if (r.billTenure === '1') {
+      deviceBillingTotal += rate1;
+    } else if (r.billTenure === '2') {
+      deviceBillingTotal += rate2;
+    }
+  }
+
+  const matchingLedger = ledgerEntries.filter(
+    (e) => e.dealerName.toLowerCase() === lower || (profile && e.dealerId === profile.id)
+  );
+  let manualDebits = 0;
+  let totalPaid = 0;
+  for (const e of matchingLedger) {
+    if (e.type === 'PAYMENT_RECEIVED' || e.type === 'CREDIT_NOTE') {
+      totalPaid += Number(e.amount) || 0;
+    } else {
+      manualDebits += Number(e.amount) || 0;
+    }
+  }
+
+  const totalBilled = openingBalance + deviceBillingTotal + manualDebits;
+  const closingBalance = totalBilled - totalPaid;
+
+  return {
+    matchingDevices,
+    bill1Count,
+    bill2Count,
+    rate1,
+    rate2,
+    openingBalance,
+    deviceBillingTotal,
+    manualDebits,
+    totalBilled,
+    totalPaid,
+    closingBalance,
+    matchingLedger,
+  };
 }

@@ -38,16 +38,16 @@ export function isRootAdminEmail(email?: string | null): boolean {
 
 const EMAIL_AUTH_ERRORS: Record<string, string> = {
   'auth/invalid-credential':
-    'Invalid email or password — or this user has not been created yet in Firebase Console (abstracker-devices -> Authentication -> Users).',
-  'auth/wrong-password': 'Incorrect password. Please try again or click Forgot?.',
-  'auth/user-not-found': 'No account found for this email in abstracker-devices. Add it in Firebase Authentication -> Users.',
+    'Invalid email or password, or account not provisioned yet.',
+  'auth/wrong-password': 'Incorrect password. Try again or use Forgot?.',
+  'auth/user-not-found': 'No portal account found for this email.',
   'auth/invalid-email': 'Please enter a valid email address.',
-  'auth/user-disabled': 'This account has been disabled in Firebase Authentication.',
-  'auth/too-many-requests': 'Too many failed login attempts. Please wait a few minutes before trying again.',
+  'auth/user-disabled': 'This portal account has been disabled.',
+  'auth/too-many-requests': 'Too many attempts. Please wait a few minutes and try again.',
   'auth/operation-not-allowed':
-    'Email/Password sign-in is disabled. Enable Email/Password in Firebase Console -> Authentication -> Sign-in method.',
-  'auth/network-request-failed': 'Network error reaching Firebase. Check your internet connection.',
-  'auth/email-already-in-use': 'An authentication account with this email already exists.',
+    'Email sign-in is disabled for this workspace.',
+  'auth/network-request-failed': 'Network error. Check your internet connection.',
+  'auth/email-already-in-use': 'An account with this email already exists.',
   'auth/weak-password': 'Password must be at least 6 characters long.',
 };
 
@@ -56,9 +56,9 @@ export function formatAuthError(err: unknown): string {
     const code = String((err as { code?: string }).code || '');
     if (EMAIL_AUTH_ERRORS[code]) return `${EMAIL_AUTH_ERRORS[code]} (${code})`;
     if (code === 'permission-denied') {
-      return 'Firestore permission denied. Publish firestore.rules in Firebase Console -> Firestore -> Rules.';
+      return 'Database permission pending. Publish updated security rules in portal settings.';
     }
-    if (code) return `Authentication error (${code}).`;
+    if (code) return `Request error (${code}).`;
   }
   if (err instanceof Error && err.message) return err.message;
   return 'Request failed. Please try again.';

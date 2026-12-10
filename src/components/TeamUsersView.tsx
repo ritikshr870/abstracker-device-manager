@@ -13,6 +13,8 @@ import {
   AlertCircle,
   Copy,
   Check,
+  Pencil,
+  X,
 } from 'lucide-react';
 import type { PortalUser, UserRole } from '../types/sim';
 import { formatAuthError, isRootAdminEmail } from '../lib/firebase';
@@ -29,26 +31,22 @@ interface TeamUsersViewProps {
   onToast: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
-const ROLE_LABELS: Record<UserRole, { label: string; style: string; desc: string }> = {
+const ROLE_LABELS: Record<UserRole, { label: string; style: string }> = {
   admin: {
     label: 'Admin',
     style: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300',
-    desc: 'Full control: manage users, delete devices, import/reset data, view logs',
   },
   supervisor: {
     label: 'Supervisor',
     style: 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300',
-    desc: 'Add/edit/activate devices, update payments, export & monitor audit logs',
   },
   employee: {
     label: 'Employee',
     style: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-300',
-    desc: 'Day-to-day updates: assign customers/vehicles, toggle SIM status, mark paid',
   },
   viewer: {
     label: 'Viewer',
     style: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
-    desc: 'Read-only access to devices, dealers, analytics, logs & Excel exports',
   },
 };
 
@@ -75,6 +73,14 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
   const [busyUid, setBusyUid] = React.useState<string | null>(null);
   const [copiedCreds, setCopiedCreds] = React.useState('');
 
+  // Edit User Profile Modal
+  const [editingUser, setEditingUser] = React.useState<PortalUser | null>(null);
+  const [editName, setEditName] = React.useState('');
+  const [editPhone, setEditPhone] = React.useState('');
+  const [editDept, setEditDept] = React.useState('');
+  const [editRole, setEditRole] = React.useState<UserRole>('employee');
+  const [editBusy, setEditBusy] = React.useState(false);
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -85,7 +91,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
         currentUser
       );
       setCopiedCreds(`Email: ${created.email} | Password: ${password}`);
-      onToast(`Created ${created.role} login for ${created.email}`);
+      onToast(`Created ${created.role} account for ${created.email}`);
       setName('');
       setEmail('');
       setPassword('');
@@ -96,6 +102,39 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
       setFormError(formatAuthError(err));
     } finally {
       setCreating(false);
+    }
+  };
+
+  const openEditUser = (u: PortalUser) => {
+    setEditingUser(u);
+    setEditName(u.name || '');
+    setEditPhone(u.phone || '');
+    setEditDept(u.department || '');
+    setEditRole(u.role);
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setEditBusy(true);
+    try {
+      const isRoot = isRootAdminEmail(editingUser.email);
+      await updateTeamUser(
+        editingUser,
+        {
+          name: editName.trim() || editingUser.name,
+          phone: editPhone.trim(),
+          department: editDept.trim(),
+          role: isRoot ? 'admin' : editRole,
+        },
+        currentUser
+      );
+      onToast(`Updated user ${editName.trim() || editingUser.email}`);
+      setEditingUser(null);
+    } catch (err) {
+      onToast(formatAuthError(err), 'err');
+    } finally {
+      setEditBusy(false);
     }
   };
 
@@ -115,7 +154,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
     setBusyUid(target.uid);
     try {
       await updateTeamUser(target, { active: !target.active }, currentUser);
-      onToast(`${target.name} access ${target.active ? 'disabled' : 'enabled'}`);
+      onToast(`${target.name} ${target.active ? 'disabled' : 'enabled'}`);
     } catch (err) {
       onToast(formatAuthError(err), 'err');
     } finally {
@@ -139,7 +178,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
     setBusyUid(target.uid);
     try {
       await deleteTeamUser(target, currentUser);
-      onToast(`Removed portal access for ${target.email}`);
+      onToast(`Removed ${target.email}`);
     } catch (err) {
       onToast(formatAuthError(err), 'err');
     } finally {
@@ -149,7 +188,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
 
   const copyText = (text: string) => {
     navigator.clipboard.writeText(text);
-    onToast('Credentials copied to clipboard');
+    onToast('Credentials copied');
   };
 
   const activeCount = users.filter((u) => u.active).length;
@@ -158,19 +197,17 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
 
   return (
     <div className="space-y-4">
-      {/* Team Summary Row */}
+      {/* Compact Stats Row */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Total Team Accounts</span>
+            <span>Total Accounts</span>
             <Users className="h-4 w-4 text-slate-500" />
           </div>
-          <div className="font-mono-num mt-2 text-2xl font-bold text-slate-900 dark:text-white">
-            {users.length}
+          <div className="font-mono-num mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-slate-900 dark:text-white">{users.length}</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">{activeCount} active</span>
           </div>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            {activeCount} active · {users.length - activeCount} disabled
-          </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
@@ -181,38 +218,27 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
           <div className="font-mono-num mt-2 text-2xl font-bold text-slate-900 dark:text-white">
             {adminCount}
           </div>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            Full portal &amp; user management rights
-          </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Employees &amp; Staff</span>
+            <span>Staff Accounts</span>
             <UserPlus className="h-4 w-4 text-sky-500" />
           </div>
           <div className="font-mono-num mt-2 text-2xl font-bold text-slate-900 dark:text-white">
             {employeeCount}
           </div>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            Provisioned directly by portal admins
-          </p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Create User Form */}
         <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-slate-900 lg:col-span-4">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white dark:bg-rose-600">
+          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3 dark:border-slate-800">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white dark:bg-rose-600">
               <UserPlus className="h-4 w-4" />
             </span>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">Create Team User</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Add Employee, Supervisor, Viewer, or Admin
-              </p>
-            </div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Create User</h2>
           </div>
 
           {formError && (
@@ -226,7 +252,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
             <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">
               <div className="flex items-center justify-between font-semibold">
                 <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4" /> User Ready
+                  <CheckCircle2 className="h-4 w-4" /> User Created
                 </span>
                 <button
                   type="button"
@@ -251,28 +277,28 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Rahul Kumar"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Login Email *
+                Email *
               </label>
               <input
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="rahul@abstracker.in"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                placeholder="user@abstracker.in"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Initial Password *
+                  Password *
                 </label>
                 <button
                   type="button"
@@ -280,7 +306,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                     setPassword(generateStrongPassword());
                     setShowPass(true);
                   }}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 hover:text-sky-700 dark:text-sky-400"
                 >
                   <RefreshCw className="h-3 w-3" /> Generate
                 </button>
@@ -292,8 +318,8 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-sm outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  placeholder="Min 6 characters"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-sm outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
                 <button
                   type="button"
@@ -313,45 +339,40 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value as UserRole)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 >
                   <option value="employee">Employee</option>
                   <option value="supervisor">Supervisor</option>
-                  <option value="viewer">Viewer (Read-Only)</option>
+                  <option value="viewer">Viewer</option>
                   <option value="admin">Admin</option>
                 </select>
               </div>
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Phone (Optional)
+                  Phone
                 </label>
                 <input
                   type="text"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="9876543210"
-                  className="font-mono-num w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  placeholder="Mobile"
+                  className="font-mono-num w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Branch / Team Area (Optional)
+                Branch / Area
               </label>
               <input
                 type="text"
                 value={department}
                 onChange={(e) => setDepartment(e.target.value)}
-                placeholder="e.g. Support Desk, Patna, Jehanabad"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                placeholder="Patna, Support Desk"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
-            </div>
-
-            <div className="rounded-lg bg-slate-50 p-2.5 text-[11px] text-slate-600 dark:bg-slate-800/60 dark:text-slate-400">
-              <strong className="text-slate-800 dark:text-slate-200">{ROLE_LABELS[role].label}:</strong>{' '}
-              {ROLE_LABELS[role].desc}
             </div>
 
             <button
@@ -359,22 +380,15 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
               disabled={creating}
               className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-rose-600 dark:hover:bg-rose-700"
             >
-              {creating ? 'Creating Account...' : 'Create User Account'}
+              {creating ? 'Creating...' : 'Create User'}
             </button>
           </form>
         </div>
 
-        {/* Users List Table */}
+        {/* Users Directory */}
         <div className="rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900 lg:col-span-8">
           <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Team Directory &amp; Access Control
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Control employee roles, reset passwords, or revoke portal access instantly
-              </p>
-            </div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Team Directory</h2>
           </div>
 
           <div className="table-scroll-area overflow-x-auto">
@@ -429,7 +443,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                             disabled={busy}
                             value={u.role}
                             onChange={(e) => void handleRoleChange(u, e.target.value as UserRole)}
-                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                           >
                             <option value="employee">Employee</option>
                             <option value="supervisor">Supervisor</option>
@@ -459,7 +473,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                               hour: '2-digit',
                               minute: '2-digit',
                             })
-                          : 'Never signed in'}
+                          : '—'}
                       </td>
 
                       <td className="px-4 py-3 text-right">
@@ -467,8 +481,17 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                           <button
                             type="button"
                             disabled={busy}
+                            onClick={() => openEditUser(u)}
+                            title="Edit user details"
+                            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
                             onClick={() => void handleResetPass(u)}
-                            title="Send password reset email"
+                            title="Send password reset link"
                             className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800"
                           >
                             <KeyRound className="h-3.5 w-3.5" />
@@ -480,11 +503,10 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleToggleActive(u)}
-                                title={u.active ? 'Disable login access' : 'Enable login access'}
                                 className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
                                   u.active
-                                    ? 'text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/50'
-                                    : 'text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/50'
+                                    ? 'text-amber-700 hover:bg-amber-50 dark:text-amber-300'
+                                    : 'text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300'
                                 }`}
                               >
                                 {u.active ? 'Disable' : 'Enable'}
@@ -493,7 +515,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleDelete(u)}
-                                title="Remove portal profile"
+                                title="Delete user"
                                 className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -510,6 +532,104 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
           </div>
         </div>
       </div>
+
+      {/* Edit User Modal */}
+      {editingUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onClick={() => setEditingUser(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Edit User</h3>
+              <button
+                type="button"
+                onClick={() => setEditingUser(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditUser} className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Phone
+                  </label>
+                  <input
+                    type="text"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    className="font-mono-num w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Role
+                  </label>
+                  <select
+                    disabled={isRootAdminEmail(editingUser.email)}
+                    value={editRole}
+                    onChange={(e) => setEditRole(e.target.value as UserRole)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-semibold outline-none focus:border-sky-500 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    <option value="employee">Employee</option>
+                    <option value="supervisor">Supervisor</option>
+                    <option value="viewer">Viewer</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Branch / Area
+                </label>
+                <input
+                  type="text"
+                  value={editDept}
+                  onChange={(e) => setEditDept(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingUser(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editBusy}
+                  className="rounded-xl bg-slate-900 px-5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-rose-600"
+                >
+                  {editBusy ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

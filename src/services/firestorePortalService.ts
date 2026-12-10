@@ -25,6 +25,10 @@ import initialSnapshot from '../data/initialRecords.json';
 import type {
   ActivityAction,
   ActivityLog,
+  DealerLedgerEntry,
+  DealerProfile,
+  LedgerEntryType,
+  LedgerPaymentMode,
   PortalUser,
   SimRecord,
   UserRole,
@@ -32,6 +36,8 @@ import type {
 import { cleanFieldValue } from '../utils/simHelpers';
 
 const DEVICES_COL = 'devices';
+const DEALERS_COL = 'dealers';
+const LEDGER_COL = 'dealerLedger';
 const USERS_COL = 'users';
 const LOGS_COL = 'activityLogs';
 
@@ -40,13 +46,16 @@ const EDITABLE_FIELDS: (keyof Omit<SimRecord, 'id' | 'updatedAt'>)[] = [
   'vahanSrNo',
   'customerName',
   'mobileNumber',
+  'customerAddress',
   'vehicleType',
   'vehicleNumber',
   'dealerName',
+  'dealerPhone',
   'simNumber',
   'model',
   'billNetwork',
   'paymentStatus',
+  'deviceAmount',
   'esim',
   'simStatus',
   'activation',
@@ -54,11 +63,15 @@ const EDITABLE_FIELDS: (keyof Omit<SimRecord, 'id' | 'updatedAt'>)[] = [
   'tenure',
   'billTenure',
   'notes',
+  'assignedUserEmail',
+  'assignedUserName',
 ];
 
 const BULK_FIELDS: (keyof Omit<SimRecord, 'id' | 'updatedAt'>)[] = [
   'dealerName',
+  'dealerPhone',
   'paymentStatus',
+  'deviceAmount',
   'esim',
   'simStatus',
   'activation',
@@ -68,6 +81,8 @@ const BULK_FIELDS: (keyof Omit<SimRecord, 'id' | 'updatedAt'>)[] = [
   'billNetwork',
   'model',
   'vehicleType',
+  'assignedUserEmail',
+  'assignedUserName',
 ];
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
@@ -222,7 +237,7 @@ export function subscribeDevices(
       onData(list);
     },
     (error) => {
-      onError(error instanceof Error ? error : new Error('Failed to load Firestore devices.'));
+      onError(error instanceof Error ? error : new Error('Failed to load fleet database.'));
     }
   );
 }
@@ -248,7 +263,7 @@ export async function seedInitialDevicesToFirestore(
 
   await recordActivityLog(actor, {
     action: 'SEED_SYNCED',
-    summary: `Synced ${src.length} initial fleet & customer devices into Cloud Firestore`,
+    summary: `Synced ${src.length} initial fleet & customer devices to Cloud Database`,
   });
 
   return src.length;
@@ -690,4 +705,189 @@ export async function deleteTeamUser(target: PortalUser, actor: PortalUser): Pro
 
 export async function sendTeamPasswordReset(email: string): Promise<void> {
   await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+}
+
+export function makeDealerDocId(dealerName: string): string {
+  const slug = dealerName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return slug ? `dlr-${slug}` : `dlr-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+export function subscribeDealers(
+  onData: (dealers: DealerProfile[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const q = query(collection(db, DEALERS_COL), orderBy('name', 'asc'));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => ({
+        ...(d.data() as Omit<DealerProfile, 'id'>),
+        id: d.id,
+      }));
+      onData(list);
+    },
+    (error) => {
+      onError(error instanceof Error ? error : new Error('Failed to load dealer directory.'));
+    }
+  );
+}
+
+export async function saveDealerProfile(
+  input: {
+    id?: string;
+    name: string;
+    phone?: string;
+    city?: string;
+    rate1Year: number;
+    rate2Year: number;
+    openingBalance?: number;
+    notes?: string;
+  },
+  actor: PortalUser,
+  renameDevices?: { previousName: string; matchingRecords: SimRecord[] }
+): Promise<DealerProfile> {
+  const cleanName = cleanFieldValue(input.name);
+  if (!cleanName) throw new Error('Dealer name is required.');
+
+  const id = input.id || makeDealerDocId(cleanName);
+  const now = new Date().toISOString();
+
+  const data = stripUndefined({
+    name: cleanName,
+    phone: cleanFieldValue(input.phone),
+    city: cleanFieldValue(input.city),
+    rate1Year: Number.isFinite(input.rate1Year) ? Math.max(0, Number(input.rate1Year)) : 0,
+    rate2Year: Number.isFinite(input.rate2Year) ? Math.max(0, Number(input.rate2Year)) : 0,
+    openingBalance: Number.isFinite(input.openingBalance) ? Number(input.openingBalance) : 0,
+    notes: cleanFieldValue(input.notes),
+    updatedAt: now,
+    updatedByEmail: actor.email,
+    updatedByName: actor.name,
+  });
+
+  await setDoc(doc(db, DEALERS_COL, id), data, { merge: true });
+
+  if (
+    renameDevices &&
+    renameDevices.previousName &&
+    renameDevices.previousName !== cleanName &&
+    renameDevices.matchingRecords.length > 0
+  ) {
+    const BATCH_LIMIT = 400;
+    for (let i = 0; i < renameDevices.matchingRecords.length; i += BATCH_LIMIT) {
+      const chunk = renameDevices.matchingRecords.slice(i, i + BATCH_LIMIT);
+      const batch = writeBatch(db);
+      for (const rec of chunk) {
+        batch.update(doc(db, DEVICES_COL, rec.id), {
+          dealerName: cleanName,
+          ...(data.phone ? { dealerPhone: data.phone } : {}),
+          updatedAt: now,
+          updatedByEmail: actor.email,
+          updatedByName: actor.name,
+        });
+      }
+      await batch.commit();
+    }
+  }
+
+  await recordActivityLog(actor, {
+    action: 'DEALER_UPDATED',
+    summary: `Saved dealer ${cleanName} (1Y: ₹${data.rate1Year}, 2Y: ₹${data.rate2Year})`,
+    targetId: id,
+    targetDealer: cleanName,
+  });
+
+  return { id, ...data } as DealerProfile;
+}
+
+export async function deleteDealerProfile(dealer: DealerProfile, actor: PortalUser): Promise<void> {
+  await deleteDoc(doc(db, DEALERS_COL, dealer.id));
+  await recordActivityLog(actor, {
+    action: 'DEALER_UPDATED',
+    summary: `Removed dealer profile ${dealer.name}`,
+    targetId: dealer.id,
+    targetDealer: dealer.name,
+  });
+}
+
+export function subscribeLedgerEntries(
+  onData: (entries: DealerLedgerEntry[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const q = query(collection(db, LEDGER_COL), orderBy('date', 'desc'), limit(1000));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => ({
+        ...(d.data() as Omit<DealerLedgerEntry, 'id'>),
+        id: d.id,
+      }));
+      onData(list);
+    },
+    (error) => {
+      onError(error instanceof Error ? error : new Error('Failed to load dealer ledger.'));
+    }
+  );
+}
+
+export async function createLedgerEntry(
+  input: {
+    dealerId: string;
+    dealerName: string;
+    date: string;
+    type: LedgerEntryType;
+    amount: number;
+    paymentMode?: LedgerPaymentMode;
+    referenceNo?: string;
+    vehicleOrImei?: string;
+    notes?: string;
+  },
+  actor: PortalUser
+): Promise<DealerLedgerEntry> {
+  const dealerName = cleanFieldValue(input.dealerName);
+  const amount = Number(input.amount);
+  if (!dealerName) throw new Error('Select a dealer for this ledger entry.');
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid amount greater than 0.');
+
+  const id = `led-${crypto.randomUUID().slice(0, 10)}`;
+  const now = new Date().toISOString();
+  const payload: Omit<DealerLedgerEntry, 'id'> = stripUndefined({
+    dealerId: input.dealerId || makeDealerDocId(dealerName),
+    dealerName,
+    date: input.date || now.slice(0, 10),
+    type: input.type,
+    amount,
+    paymentMode: input.paymentMode || 'Cash',
+    referenceNo: cleanFieldValue(input.referenceNo),
+    vehicleOrImei: cleanFieldValue(input.vehicleOrImei),
+    notes: cleanFieldValue(input.notes),
+    createdAt: now,
+    createdByEmail: actor.email,
+    createdByName: actor.name,
+  });
+
+  await setDoc(doc(db, LEDGER_COL, id), payload);
+
+  await recordActivityLog(actor, {
+    action: 'LEDGER_ADDED',
+    summary: `Ledger ${input.type.replace('_', ' ')} ₹${amount.toLocaleString('en-IN')} for ${dealerName}`,
+    targetId: id,
+    targetDealer: dealerName,
+  });
+
+  return { id, ...payload };
+}
+
+export async function deleteLedgerEntry(entry: DealerLedgerEntry, actor: PortalUser): Promise<void> {
+  await deleteDoc(doc(db, LEDGER_COL, entry.id));
+  await recordActivityLog(actor, {
+    action: 'LEDGER_DELETED',
+    summary: `Deleted ledger entry ₹${entry.amount.toLocaleString('en-IN')} for ${entry.dealerName}`,
+    targetId: entry.id,
+    targetDealer: entry.dealerName,
+  });
 }

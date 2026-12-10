@@ -9,6 +9,8 @@ import {
   Trash2,
   UserCheck,
   FileSpreadsheet,
+  Store,
+  BookOpen,
   X,
 } from 'lucide-react';
 import type { ActivityAction, ActivityLog, SimRecord } from '../types/sim';
@@ -95,6 +97,21 @@ const ACTION_BADGES: Record<ActivityAction, { label: string; style: string; icon
     style: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300',
     icon: <UserCheck className="h-3 w-3" />,
   },
+  DEALER_UPDATED: {
+    label: 'Dealer Pricing',
+    style: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-300',
+    icon: <Store className="h-3 w-3" />,
+  },
+  LEDGER_ADDED: {
+    label: 'Ledger Entry',
+    style: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300',
+    icon: <BookOpen className="h-3 w-3" />,
+  },
+  LEDGER_DELETED: {
+    label: 'Ledger Deleted',
+    style: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300',
+    icon: <Trash2 className="h-3 w-3" />,
+  },
 };
 
 export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
@@ -147,7 +164,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
       if (actorFilter && l.actorEmail !== actorFilter) return false;
       if (categoryFilter === 'activations' && l.action !== 'DEVICE_ACTIVATED') return false;
       if (categoryFilter === 'inactivations' && l.action !== 'DEVICE_INACTIVATED') return false;
-      if (categoryFilter === 'payments' && l.action !== 'PAYMENT_MARKED_PAID') return false;
+      if (categoryFilter === 'payments' && l.action !== 'PAYMENT_MARKED_PAID' && l.action !== 'LEDGER_ADDED') return false;
       if (
         categoryFilter === 'edits' &&
         !['DEVICE_CREATED', 'DEVICE_UPDATED', 'BULK_UPDATE', 'IMPORT_EXCEL'].includes(l.action)
@@ -186,7 +203,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
             {stats.total}
           </div>
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            Immutable live Cloud Firestore trail
+            Live audit trail
           </p>
         </div>
 

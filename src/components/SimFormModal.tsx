@@ -1,6 +1,6 @@
 import React from 'react';
 import { X, Calendar, CheckCircle2, AlertCircle } from 'lucide-react';
-import type { SimRecord } from '../types/sim';
+import type { DealerProfile, PortalUser, SimRecord } from '../types/sim';
 import {
   addYearsDDMMYYYY,
   computeTenure,
@@ -14,6 +14,9 @@ interface SimFormModalProps {
   isOpen: boolean;
   editingRecord: SimRecord | null;
   dealerSuggestions: string[];
+  dealers: DealerProfile[];
+  teamUsers: PortalUser[];
+  currentUser: PortalUser;
   onClose: () => void;
   onSubmit: (payload: Partial<SimRecord>, editingId?: string) => Promise<void>;
 }
@@ -21,21 +24,26 @@ interface SimFormModalProps {
 const EMPTY_FORM: Partial<SimRecord> = {
   customerName: '',
   mobileNumber: '',
+  customerAddress: '',
   vehicleNumber: '',
   vehicleType: '',
   dealerName: '',
-  imei: '',
-  vahanSrNo: '',
-  simNumber: '',
+  dealerPhone: '',
   model: 'AIS140',
   billNetwork: 'A+B',
   paymentStatus: '',
+  deviceAmount: '',
   esim: 'Growspace',
   simStatus: 'Active',
+  imei: '',
+  vahanSrNo: '',
+  simNumber: '',
   activation: '',
   expiry: '',
   tenure: '',
   billTenure: '2',
+  assignedUserEmail: '',
+  assignedUserName: '',
   notes: '',
 };
 
@@ -43,6 +51,9 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
   isOpen,
   editingRecord,
   dealerSuggestions,
+  dealers,
+  teamUsers,
+  currentUser,
   onClose,
   onSubmit,
 }) => {
@@ -50,15 +61,35 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState('');
 
+  const dealerProfileMap = React.useMemo(() => {
+    const m = new Map<string, DealerProfile>();
+    for (const d of dealers) {
+      if (d.name) m.set(d.name.toLowerCase(), d);
+    }
+    return m;
+  }, [dealers]);
+
   React.useEffect(() => {
     if (!isOpen) return;
     setError('');
     if (editingRecord) {
-      setForm({ ...editingRecord });
+      const prof = editingRecord.dealerName
+        ? dealerProfileMap.get(editingRecord.dealerName.toLowerCase())
+        : undefined;
+      setForm({
+        ...editingRecord,
+        dealerPhone: editingRecord.dealerPhone || prof?.phone || '',
+        assignedUserEmail: editingRecord.assignedUserEmail || currentUser.email,
+        assignedUserName: editingRecord.assignedUserName || currentUser.name,
+      });
     } else {
-      setForm({ ...EMPTY_FORM });
+      setForm({
+        ...EMPTY_FORM,
+        assignedUserEmail: currentUser.email,
+        assignedUserName: currentUser.name,
+      });
     }
-  }, [isOpen, editingRecord]);
+  }, [isOpen, editingRecord, dealerProfileMap, currentUser]);
 
   if (!isOpen) return null;
 
@@ -69,13 +100,39 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
         const calc = computeTenure(next.activation, next.expiry);
         if (calc) next.tenure = calc;
       }
+      if (key === 'dealerName') {
+        const prof = val ? dealerProfileMap.get(val.trim().toLowerCase()) : undefined;
+        if (prof) {
+          if (!prev.dealerPhone && prof.phone) next.dealerPhone = prof.phone;
+          const rate = next.billTenure === '1' ? prof.rate1Year : next.billTenure === '2' ? prof.rate2Year : 0;
+          if (!prev.deviceAmount && rate > 0) next.deviceAmount = String(rate);
+        }
+      }
+      if (key === 'billTenure' && next.dealerName) {
+        const prof = dealerProfileMap.get(next.dealerName.trim().toLowerCase());
+        if (prof) {
+          const rate = val === '1' ? prof.rate1Year : val === '2' ? prof.rate2Year : 0;
+          if (rate > 0) next.deviceAmount = String(rate);
+        }
+      }
       return next;
     });
+  };
+
+  const handleStaffChange = (emailVal: string) => {
+    const match = teamUsers.find((u) => u.email.toLowerCase() === emailVal.toLowerCase());
+    setForm((prev) => ({
+      ...prev,
+      assignedUserEmail: emailVal,
+      assignedUserName: match?.name || (emailVal === currentUser.email ? currentUser.name : emailVal),
+    }));
   };
 
   const applyQuickYears = (years: number) => {
     const start = form.activation || getTodayDDMMYYYY();
     const end = addYearsDDMMYYYY(start, years, 0);
+    const prof = form.dealerName ? dealerProfileMap.get(form.dealerName.trim().toLowerCase()) : undefined;
+    const rate = prof ? (years === 1 ? prof.rate1Year : prof.rate2Year) : 0;
     setForm((prev) => ({
       ...prev,
       activation: start,
@@ -83,6 +140,7 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
       tenure: computeTenure(start, end),
       billTenure: String(years),
       simStatus: 'Active',
+      ...(rate > 0 && !prev.deviceAmount ? { deviceAmount: String(rate) } : {}),
     }));
   };
 
@@ -103,21 +161,28 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
   const imeiDigits = (form.imei || '').trim();
   const imeiOk = /^\d{15}$/.test(imeiDigits) && isValidImeiLuhn(imeiDigits);
 
+  const staffOptions = React.useMemo(() => {
+    const list = new Map<string, string>();
+    list.set(currentUser.email, currentUser.name);
+    for (const u of teamUsers) {
+      if (u.email) list.set(u.email, u.name);
+    }
+    if (form.assignedUserEmail && !list.has(form.assignedUserEmail)) {
+      list.set(form.assignedUserEmail, form.assignedUserName || form.assignedUserEmail);
+    }
+    return Array.from(list.entries()).map(([email, name]) => ({ email, name }));
+  }, [currentUser, teamUsers, form.assignedUserEmail, form.assignedUserName]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" onClick={onClose}>
       <div
-        className="flex max-h-[92vh] w-full max-w-3xl flex-col rounded-2xl bg-white shadow-2xl dark:bg-slate-900"
+        className="flex max-h-[92vh] w-full max-w-3xl flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              {editingRecord ? 'Edit Device & Customer Details' : 'Add New Device & Customer'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Manage customer owner, vehicle number, dealer assignment, IMEI, and SIM validity
-            </p>
-          </div>
+          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            {editingRecord ? 'Edit Device, Customer & Dealer' : 'Add Device'}
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -129,16 +194,16 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
 
         <form onSubmit={handleSave} className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
           {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
               <AlertCircle className="h-4 w-4 shrink-0" />
               {error}
             </div>
           )}
 
-          {/* Customer, Vehicle & Dealer Section */}
+          {/* 1. Customer & Vehicle */}
           <div>
             <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              1. Customer, Vehicle &amp; Dealer Details
+              Customer &amp; Vehicle
             </h3>
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               <div>
@@ -149,21 +214,34 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                   type="text"
                   value={form.customerName || ''}
                   onChange={(e) => setField('customerName', e.target.value)}
-                  placeholder="e.g. VIJAY KUMAR"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  placeholder="Customer name"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Phone Number
+                  Customer Phone
                 </label>
                 <input
                   type="text"
                   value={form.mobileNumber || ''}
                   onChange={(e) => setField('mobileNumber', e.target.value)}
                   placeholder="10-digit mobile"
-                  className="font-mono-num w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Customer City / Address
+                </label>
+                <input
+                  type="text"
+                  value={form.customerAddress || ''}
+                  onChange={(e) => setField('customerAddress', e.target.value)}
+                  placeholder="City or address"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
@@ -176,7 +254,7 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                   value={form.vehicleNumber || ''}
                   onChange={(e) => setField('vehicleNumber', e.target.value.toUpperCase())}
                   placeholder="e.g. BR01PL9702"
-                  className="font-mono-num w-full rounded-lg border border-slate-200 px-3 py-2 text-sm uppercase outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm uppercase outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
@@ -189,8 +267,8 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                   list="vehicle-type-options"
                   value={form.vehicleType || ''}
                   onChange={(e) => setField('vehicleType', e.target.value)}
-                  placeholder="e.g. Truck, Bus, Car"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  placeholder="Truck, Bus, Car"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
                 <datalist id="vehicle-type-options">
                   <option value="Truck" />
@@ -200,18 +278,26 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                   <option value="Tractor" />
                 </datalist>
               </div>
+            </div>
+          </div>
 
+          {/* 2. Dealer, Staff User & Billing */}
+          <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+            <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Dealer, User &amp; Billing
+            </h3>
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Dealer / Fitted By
+                  Dealer Name
                 </label>
                 <input
                   type="text"
                   list="dealer-name-options"
                   value={form.dealerName || ''}
                   onChange={(e) => setField('dealerName', e.target.value)}
-                  placeholder="Select or type dealer name"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  placeholder="Select or type dealer"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
                 <datalist id="dealer-name-options">
                   {dealerSuggestions.map((d) => (
@@ -222,26 +308,97 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Dealer Phone
+                </label>
+                <input
+                  type="text"
+                  value={form.dealerPhone || ''}
+                  onChange={(e) => setField('dealerPhone', e.target.value)}
+                  placeholder="Dealer phone"
+                  className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Handled By (User)
+                </label>
+                <select
+                  value={form.assignedUserEmail || currentUser.email}
+                  onChange={(e) => handleStaffChange(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                >
+                  {staffOptions.map((u) => (
+                    <option key={u.email} value={u.email}>
+                      {u.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Device Rate (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={form.deviceAmount || ''}
+                  onChange={(e) => setField('deviceAmount', e.target.value)}
+                  placeholder="Auto from dealer rate"
+                  className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                   Payment Status
                 </label>
                 <select
                   value={form.paymentStatus || ''}
                   onChange={(e) => setField('paymentStatus', e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 >
-                  <option value="">Not Set / Standard</option>
+                  <option value="">Not Set</option>
                   <option value="Due">Due</option>
                   <option value="Paid">Paid</option>
                   <option value="Partial">Partial</option>
                 </select>
               </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Plan</label>
+                  <select
+                    value={form.billTenure || ''}
+                    onChange={(e) => setField('billTenure', e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    <option value="">—</option>
+                    <option value="1">1 Year</option>
+                    <option value="2">2 Years</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Network</label>
+                  <select
+                    value={form.billNetwork || ''}
+                    onChange={(e) => setField('billNetwork', e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    <option value="">—</option>
+                    <option value="A+B">A+B</option>
+                    <option value="V+B">V+B</option>
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Device, Vahan & SIM Section */}
+          {/* 3. Device, Vahan & SIM */}
           <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
             <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              2. Device, Vahan &amp; SIM Plan
+              Hardware &amp; Validity
             </h3>
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               <div>
@@ -250,7 +407,7 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                   {imeiDigits && (
                     <span className={`inline-flex items-center gap-0.5 text-[10px] font-medium ${imeiOk ? 'text-emerald-600' : 'text-amber-600'}`}>
                       {imeiOk && <CheckCircle2 className="h-3 w-3" />}
-                      {imeiOk ? 'Valid IMEI' : `${imeiDigits.length} digits`}
+                      {imeiOk ? 'Valid' : `${imeiDigits.length} digits`}
                     </span>
                   )}
                 </div>
@@ -259,7 +416,7 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                   value={form.imei || ''}
                   onChange={(e) => setField('imei', e.target.value)}
                   placeholder="86619207..."
-                  className="font-mono-num w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
@@ -270,7 +427,7 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                   value={form.vahanSrNo || ''}
                   onChange={(e) => setField('vahanSrNo', e.target.value)}
                   placeholder="GPSB4GA..."
-                  className="font-mono-num w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
@@ -280,8 +437,8 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                   type="text"
                   value={form.simNumber || ''}
                   onChange={(e) => setField('simNumber', e.target.value)}
-                  placeholder="Optional SIM no"
-                  className="font-mono-num w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  placeholder="SIM number"
+                  className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
@@ -290,9 +447,9 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                 <select
                   value={form.esim || ''}
                   onChange={(e) => setField('esim', e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 >
-                  <option value="">Pending eSIM</option>
+                  <option value="">Pending</option>
                   <option value="Growspace">Growspace</option>
                   <option value="Taisys">Taisys</option>
                   <option value="Sensorise">Sensorise</option>
@@ -304,7 +461,7 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                 <select
                   value={form.simStatus || 'Provisioned'}
                   onChange={(e) => setField('simStatus', e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 >
                   <option value="Active">Active</option>
                   <option value="Provisioned">Provisioned</option>
@@ -312,30 +469,25 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Bill Tenure</label>
-                  <select
-                    value={form.billTenure || ''}
-                    onChange={(e) => setField('billTenure', e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                  >
-                    <option value="">—</option>
-                    <option value="1">1 Year</option>
-                    <option value="2">2 Years</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Billing Network</label>
-                  <select
-                    value={form.billNetwork || ''}
-                    onChange={(e) => setField('billNetwork', e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                  >
-                    <option value="">—</option>
-                    <option value="A+B">A+B</option>
-                    <option value="V+B">V+B</option>
-                  </select>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Model / Validity
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={form.model || ''}
+                    onChange={(e) => setField('model', e.target.value)}
+                    placeholder="AIS140"
+                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                  <input
+                    type="text"
+                    value={form.tenure || ''}
+                    onChange={(e) => setField('tenure', e.target.value)}
+                    placeholder="2 yr 1d"
+                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
                 </div>
               </div>
 
@@ -348,19 +500,19 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                     type="date"
                     value={ddmmyyyyToIso(form.activation || '')}
                     onChange={(e) => setField('activation', isoToDdmmyyyy(e.target.value))}
-                    className="font-mono-num w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   />
                   <button
                     type="button"
                     onClick={() => setField('activation', getTodayDDMMYYYY())}
-                    className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    className="shrink-0 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     Today
                   </button>
                 </div>
               </div>
 
-              <div>
+              <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                   Expiry Date
                 </label>
@@ -369,44 +521,22 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                     type="date"
                     value={ddmmyyyyToIso(form.expiry || '')}
                     onChange={(e) => setField('expiry', isoToDdmmyyyy(e.target.value))}
-                    className="font-mono-num w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   />
                   <button
                     type="button"
                     onClick={() => applyQuickYears(1)}
-                    className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                    className="shrink-0 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                   >
                     +1 Year
                   </button>
                   <button
                     type="button"
                     onClick={() => applyQuickYears(2)}
-                    className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                    className="shrink-0 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                   >
                     +2 Years
                   </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Model / Total Validity
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={form.model || ''}
-                    onChange={(e) => setField('model', e.target.value)}
-                    placeholder="AIS140"
-                    className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                  />
-                  <input
-                    type="text"
-                    value={form.tenure || ''}
-                    onChange={(e) => setField('tenure', e.target.value)}
-                    placeholder="2 yr 1d"
-                    className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                  />
                 </div>
               </div>
             </div>
@@ -414,14 +544,14 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
 
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Remarks / Notes
+              Notes
             </label>
             <textarea
               rows={2}
               value={form.notes || ''}
               onChange={(e) => setField('notes', e.target.value)}
-              placeholder="Optional installation or payment notes..."
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              placeholder="Optional notes"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
           </div>
 
@@ -429,17 +559,17 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-rose-600 dark:hover:bg-rose-700"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-rose-600 dark:hover:bg-rose-700"
             >
               <Calendar className="h-3.5 w-3.5" />
-              {submitting ? 'Saving...' : editingRecord ? 'Save Changes' : 'Create Record'}
+              {submitting ? 'Saving...' : editingRecord ? 'Save Changes' : 'Save Device'}
             </button>
           </div>
         </form>

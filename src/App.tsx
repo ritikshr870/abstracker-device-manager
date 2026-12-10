@@ -17,9 +17,10 @@ import {
   Activity,
   Users,
   LogOut,
-  Loader2,
-  Shield,
   Database,
+  BookOpen,
+  FileBarChart2,
+  Menu,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth, formatAuthError } from './lib/firebase';
@@ -31,17 +32,23 @@ import {
   deleteDeviceRecord,
   getBundledInitialRecords,
   importDeviceRecords,
+  makeDealerDocId,
   recordActivityLog,
   resolvePortalUser,
+  saveDealerProfile,
   seedInitialDevicesToFirestore,
   subscribeActivityLogs,
+  subscribeDealers,
   subscribeDevices,
+  subscribeLedgerEntries,
   subscribeUsers,
   updateDeviceRecord,
 } from './services/firestorePortalService';
 import type {
   ActiveView,
   ActivityLog,
+  DealerLedgerEntry,
+  DealerProfile,
   FilterState,
   PortalUser,
   SimRecord,
@@ -58,6 +65,8 @@ import {
 import { KpiCards } from './components/KpiCards';
 import { SimTable } from './components/SimTable';
 import { DealersView } from './components/DealersView';
+import { LedgerView } from './components/LedgerView';
+import { DailyReportView } from './components/DailyReportView';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { ActivityLogsView } from './components/ActivityLogsView';
 import { TeamUsersView } from './components/TeamUsersView';
@@ -65,7 +74,9 @@ import { ImportExportView } from './components/ImportExportView';
 import { SimDetailDrawer } from './components/SimDetailDrawer';
 import { SimFormModal } from './components/SimFormModal';
 import { BulkEditModal } from './components/BulkEditModal';
+import { DealerModal, type DealerModalState } from './components/DealerModal';
 import { AuthScreen } from './components/AuthScreen';
+import { DashboardSkeletonLoader, WorkspaceSplashLoader } from './components/LoadingStates';
 
 const INITIAL_FILTERS: FilterState = {
   search: '',
@@ -78,12 +89,25 @@ const INITIAL_FILTERS: FilterState = {
   expiryWindow: 'all',
 };
 
+const VIEW_TITLES: Record<ActiveView, string> = {
+  devices: 'Devices & Customers',
+  dealers: 'Dealers Directory',
+  ledger: 'Dealer Ledger & Accounts',
+  analytics: 'Active & Analytics',
+  reports: 'Daily Reports',
+  logs: 'Activity Logs',
+  users: 'Team & Users',
+  'import-export': 'Import & Export',
+};
+
 export function App() {
   const [portalUser, setPortalUser] = React.useState<PortalUser | null>(null);
   const [authReady, setAuthReady] = React.useState(false);
   const [authError, setAuthError] = React.useState('');
 
   const [records, setRecords] = React.useState<SimRecord[]>([]);
+  const [dealers, setDealers] = React.useState<DealerProfile[]>([]);
+  const [ledgerEntries, setLedgerEntries] = React.useState<DealerLedgerEntry[]>([]);
   const [activityLogs, setActivityLogs] = React.useState<ActivityLog[]>([]);
   const [teamUsers, setTeamUsers] = React.useState<PortalUser[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -91,6 +115,9 @@ export function App() {
   const [seedProgress, setSeedProgress] = React.useState<{ done: number; total: number } | null>(null);
 
   const [activeView, setActiveView] = React.useState<ActiveView>('devices');
+  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const [selectedLedgerDealer, setSelectedLedgerDealer] = React.useState('');
+
   const [filters, setFilters] = React.useState<FilterState>(INITIAL_FILTERS);
   const [sortField, setSortField] = React.useState<SortField>('customerName');
   const [sortDirection, setSortDirection] = React.useState<SortDirection>('asc');
@@ -102,6 +129,9 @@ export function App() {
   const [formOpen, setFormOpen] = React.useState(false);
   const [editingRecord, setEditingRecord] = React.useState<SimRecord | null>(null);
   const [bulkOpen, setBulkOpen] = React.useState(false);
+  const [dealerModalState, setDealerModalState] = React.useState<DealerModalState | null>(null);
+  const [dealerModalOpen, setDealerModalOpen] = React.useState(false);
+
   const [confirmDelete, setConfirmDelete] = React.useState<{
     title: string;
     message: string;
@@ -127,12 +157,13 @@ export function App() {
     localStorage.setItem('abstracker-theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
-  // Listen to Firebase Auth state and authorize user against Firestore directory
   React.useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
         setPortalUser(null);
         setRecords([]);
+        setDealers([]);
+        setLedgerEntries([]);
         setActivityLogs([]);
         setTeamUsers([]);
         setSelectedIds(new Set());
@@ -149,7 +180,7 @@ export function App() {
         setPortalUser(resolved);
         await recordActivityLog(resolved, {
           action: 'LOGIN',
-          summary: `Signed in to ABSTracker Portal (${resolved.role})`,
+          summary: `Signed in (${resolved.role})`,
         }).catch(() => {});
       } catch (err) {
         setAuthError(formatAuthError(err));
@@ -163,7 +194,6 @@ export function App() {
     return () => unsub();
   }, []);
 
-  // Subscribe to Firestore Devices, Activity Logs & (for Admins) Team Users
   React.useEffect(() => {
     if (!portalUser) return;
 
@@ -182,22 +212,29 @@ export function App() {
       }
     );
 
+    const unsubDealers = subscribeDealers(
+      (list) => setDealers(list),
+      () => {}
+    );
+
+    const unsubLedger = subscribeLedgerEntries(
+      (list) => setLedgerEntries(list),
+      () => {}
+    );
+
     const unsubLogs = subscribeActivityLogs(
       (logs) => setActivityLogs(logs),
-      (err) => {
-        console.error('Logs subscription error:', err);
-      }
+      () => {}
     );
 
     let unsubUsers: (() => void) | undefined;
     if (portalUser.role === 'admin') {
       unsubUsers = subscribeUsers(
         (users) => setTeamUsers(users),
-        (err) => console.error('Users subscription error:', err)
+        () => {}
       );
     }
 
-    // Automatically seed Cloud Firestore once on first Admin sign-in if empty
     if (portalUser.role === 'admin' && !autoSeededRef.current) {
       autoSeededRef.current = true;
       void (async () => {
@@ -209,7 +246,7 @@ export function App() {
               setSeedProgress({ done, total });
             });
             setSeedProgress(null);
-            showToast(`Synced ${syncedCount} initial records to Cloud Firestore`);
+            showToast(`Synced ${syncedCount} devices to Cloud Database`);
           }
         } catch (err) {
           setSeedProgress(null);
@@ -220,6 +257,8 @@ export function App() {
 
     return () => {
       unsubDevices();
+      unsubDealers();
+      unsubLedger();
       unsubLogs();
       if (unsubUsers) unsubUsers();
     };
@@ -229,7 +268,7 @@ export function App() {
     if (portalUser) {
       await recordActivityLog(portalUser, {
         action: 'LOGOUT',
-        summary: 'Signed out of ABSTracker Portal',
+        summary: 'Signed out',
       }).catch(() => {});
     }
     await signOut(auth);
@@ -240,17 +279,20 @@ export function App() {
 
   const uniqueDealers = React.useMemo(() => {
     const set = new Set<string>();
+    for (const d of dealers) {
+      if (d.name) set.add(d.name);
+    }
     for (const r of records) {
       if (r.dealerName) set.add(r.dealerName);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [records]);
+  }, [records, dealers]);
 
   const filteredRecords = React.useMemo(() => {
     const q = filters.search.trim().toLowerCase();
     const filtered = records.filter((r) => {
       if (q) {
-        const hay = `${r.customerName} ${r.mobileNumber} ${r.vehicleNumber} ${r.vehicleType} ${r.dealerName} ${r.imei} ${r.vahanSrNo} ${r.simNumber} ${r.esim} ${r.paymentStatus} ${r.billNetwork} ${r.model}`.toLowerCase();
+        const hay = `${r.customerName} ${r.mobileNumber} ${r.customerAddress || ''} ${r.vehicleNumber} ${r.vehicleType} ${r.dealerName} ${r.dealerPhone || ''} ${r.imei} ${r.vahanSrNo} ${r.simNumber} ${r.esim} ${r.paymentStatus} ${r.billNetwork} ${r.model}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (filters.assignment === 'assigned' && !isRecordAssigned(r)) return false;
@@ -350,6 +392,63 @@ export function App() {
     setPage(1);
   };
 
+  const handleOpenDealerLedger = (dealerName: string) => {
+    setSelectedLedgerDealer(dealerName);
+    setActiveView('ledger');
+  };
+
+  const handleSaveDealer = async (
+    payload: {
+      id?: string;
+      name: string;
+      phone?: string;
+      city?: string;
+      rate1Year: number;
+      rate2Year: number;
+      openingBalance?: number;
+      notes?: string;
+    },
+    previousName?: string
+  ) => {
+    if (!portalUser || !canEdit) return;
+    const matching = previousName
+      ? records.filter((r) => (r.dealerName || '').toLowerCase() === previousName.toLowerCase())
+      : [];
+    await saveDealerProfile(
+      payload,
+      portalUser,
+      previousName ? { previousName, matchingRecords: matching } : undefined
+    );
+    showToast(`Saved dealer ${payload.name}`);
+  };
+
+  const handleSaveBulkPricing = async (rate1: number, rate2: number, onlyUnpriced: boolean) => {
+    if (!portalUser || !canEdit) return;
+    const profileMap = new Map<string, DealerProfile>();
+    for (const d of dealers) profileMap.set(d.name.toLowerCase(), d);
+
+    let count = 0;
+    for (const name of uniqueDealers) {
+      const existing = profileMap.get(name.toLowerCase());
+      if (onlyUnpriced && existing && (existing.rate1Year > 0 || existing.rate2Year > 0)) continue;
+      await saveDealerProfile(
+        {
+          id: existing?.id || makeDealerDocId(name),
+          name,
+          phone: existing?.phone || '',
+          city: existing?.city || '',
+          rate1Year: rate1,
+          rate2Year: rate2,
+          openingBalance: existing?.openingBalance || 0,
+          notes: existing?.notes || '',
+        },
+        portalUser
+      );
+      count++;
+    }
+    showToast(`Applied 1Y/2Y pricing to ${count} dealers`);
+  };
+
   const handleToggleSelect = (id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -377,10 +476,10 @@ export function App() {
       const existing = records.find((r) => r.id === editingId);
       if (!existing) throw new Error('Record no longer exists.');
       await updateDeviceRecord(existing, payload, portalUser, records);
-      showToast('Device & customer record saved to Firestore');
+      showToast('Device saved');
     } else {
       await createDeviceRecord(payload, portalUser, records);
-      showToast('New device record created in Firestore');
+      showToast('Device created');
     }
   };
 
@@ -388,7 +487,7 @@ export function App() {
     if (!portalUser || !canEdit) return;
     try {
       await updateDeviceRecord(record, { paymentStatus: 'Paid' }, portalUser, records);
-      showToast(`Marked ${record.customerName || record.vehicleNumber || record.imei} as Paid`);
+      showToast(`Marked ${record.customerName || record.vehicleNumber || record.imei} Paid`);
     } catch (err) {
       showToast(formatAuthError(err), 'err');
     }
@@ -408,8 +507,8 @@ export function App() {
   const handleDeleteRequest = (record: SimRecord) => {
     if (!portalUser || !isAdmin) return;
     setConfirmDelete({
-      title: 'Delete Device Record',
-      message: `Remove ${record.customerName || record.vehicleNumber || record.imei || 'this device'} from Cloud Firestore? This action is logged and cannot be undone.`,
+      title: 'Delete Device',
+      message: `Remove ${record.customerName || record.vehicleNumber || record.imei || 'this device'} permanently?`,
       onConfirm: async () => {
         await deleteDeviceRecord(record, portalUser);
         setSelectedIds((prev) => {
@@ -418,7 +517,7 @@ export function App() {
           return next;
         });
         if (drawerRecordId === record.id) setDrawerRecordId(null);
-        showToast('Device deleted from Firestore');
+        showToast('Device deleted');
       },
     });
   };
@@ -432,21 +531,21 @@ export function App() {
     if (!portalUser || !canEdit) return;
     const count = await bulkUpdateDeviceRecords(selectedRecordsList, patch, portalUser);
     setSelectedIds(new Set());
-    showToast(`Updated ${count} selected devices`);
+    showToast(`Updated ${count} devices`);
   };
 
   const handleBulkMarkPaid = async () => {
     if (!portalUser || !canEdit || selectedRecordsList.length === 0) return;
     const count = await bulkUpdateDeviceRecords(selectedRecordsList, { paymentStatus: 'Paid' }, portalUser);
     setSelectedIds(new Set());
-    showToast(`Marked ${count} devices as Paid`);
+    showToast(`Marked ${count} devices Paid`);
   };
 
   const handleBulkDeleteRequest = () => {
     if (!portalUser || !isAdmin || selectedRecordsList.length === 0) return;
     setConfirmDelete({
-      title: `Delete ${selectedRecordsList.length} Selected Records`,
-      message: `Permanently delete ${selectedRecordsList.length} selected devices from Cloud Firestore?`,
+      title: `Delete ${selectedRecordsList.length} Devices`,
+      message: `Permanently delete ${selectedRecordsList.length} selected devices?`,
       onConfirm: async () => {
         const deleted = await bulkDeleteDeviceRecords(selectedRecordsList, portalUser);
         setSelectedIds(new Set());
@@ -458,10 +557,10 @@ export function App() {
   const handleImport = async (rows: Partial<SimRecord>[], mode: 'append' | 'upsert' | 'replace') => {
     if (!portalUser || !canEdit) return;
     if (mode === 'replace' && !isAdmin) {
-      throw new Error('Only Administrators can replace the full database.');
+      throw new Error('Only Administrators can replace the database.');
     }
     const count = await importDeviceRecords(rows, mode, records, portalUser);
-    showToast(`Synced ${count} rows to Cloud Firestore`);
+    showToast(`Imported ${count} rows`);
   };
 
   const handleResetSeed = async () => {
@@ -472,7 +571,7 @@ export function App() {
         setSeedProgress({ done, total });
       });
       setSelectedIds(new Set());
-      showToast(`Synced ${count} seed records to Cloud Firestore`);
+      showToast(`Synced ${count} records`);
     } finally {
       setSeedProgress(null);
     }
@@ -488,104 +587,223 @@ export function App() {
     }
   };
 
-  const navItems: { id: ActiveView; label: string; icon: React.ReactNode; badge?: number; adminOnly?: boolean }[] = [
-    { id: 'devices', label: 'Devices & Customers', icon: <Cpu className="h-4 w-4" />, badge: records.length },
-    { id: 'dealers', label: 'Dealers Directory', icon: <Store className="h-4 w-4" />, badge: uniqueDealers.length },
-    { id: 'analytics', label: 'Active & Analytics', icon: <BarChart3 className="h-4 w-4" /> },
-    { id: 'logs', label: 'Activity Logs', icon: <Activity className="h-4 w-4" />, badge: activityLogs.length },
-    { id: 'users', label: 'Team & Users', icon: <Users className="h-4 w-4" />, badge: teamUsers.length, adminOnly: true },
-    { id: 'import-export', label: 'Import / Export', icon: <FileSpreadsheet className="h-4 w-4" /> },
+  const navGroups: {
+    group: string;
+    items: { id: ActiveView; label: string; icon: React.ReactNode; badge?: number; adminOnly?: boolean }[];
+  }[] = [
+    {
+      group: 'Workspace',
+      items: [
+        { id: 'devices', label: 'Devices', icon: <Cpu className="h-4 w-4" />, badge: records.length },
+        { id: 'dealers', label: 'Dealers', icon: <Store className="h-4 w-4" />, badge: uniqueDealers.length },
+        { id: 'ledger', label: 'Ledger & Accounts', icon: <BookOpen className="h-4 w-4" /> },
+        { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="h-4 w-4" /> },
+      ],
+    },
+    {
+      group: 'Reports & Audit',
+      items: [
+        { id: 'reports', label: 'Daily Reports', icon: <FileBarChart2 className="h-4 w-4" /> },
+        { id: 'logs', label: 'Activity Logs', icon: <Activity className="h-4 w-4" />, badge: activityLogs.length },
+      ],
+    },
+    {
+      group: 'System',
+      items: [
+        { id: 'users', label: 'Team & Users', icon: <Users className="h-4 w-4" />, badge: teamUsers.length, adminOnly: true },
+        { id: 'import-export', label: 'Import / Export', icon: <FileSpreadsheet className="h-4 w-4" /> },
+      ],
+    },
   ];
 
+  const selectView = (viewId: ActiveView) => {
+    setActiveView(viewId);
+    if (viewId === 'ledger') setSelectedLedgerDealer('');
+    setMobileMenuOpen(false);
+  };
+
   if (!authReady) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F5F6F8] text-slate-700 dark:bg-slate-950 dark:text-slate-300">
-        <img
-          src="/abstracker-logo.jpg"
-          alt="ABSTracker Logo"
-          className="h-14 w-14 rounded-2xl border border-slate-200 bg-white object-contain p-1 shadow-xs dark:border-slate-800"
-        />
-        <div className="mt-4 flex items-center gap-2 text-xs font-semibold">
-          <Loader2 className="h-4 w-4 animate-spin text-rose-600" />
-          <span>Authenticating workspace...</span>
-        </div>
-      </div>
-    );
+    return <WorkspaceSplashLoader label="Loading workspace..." />;
   }
 
   if (!portalUser) {
-    return (
-      <AuthScreen
-        darkMode={darkMode}
-        onToggleDarkMode={() => setDarkMode((d) => !d)}
-        externalError={authError}
-      />
-    );
+    return <AuthScreen externalError={authError} />;
   }
 
-  return (
-    <div className="min-h-screen bg-[#F6F7F9] text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Crisp Opaque Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          {/* Brand + Logo */}
+  const sidebarInner = (
+    <div className="flex h-full flex-col justify-between bg-white dark:bg-slate-900">
+      {/* Brand Block with Larger Clean Logo */}
+      <div>
+        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-4 dark:border-slate-800">
           <div className="flex items-center gap-3">
-            <img
-              src="/abstracker-logo.jpg"
-              alt="ABSTracker Logo"
-              className="h-10 w-10 rounded-lg border border-slate-200 bg-white object-contain p-0.5 dark:border-slate-700"
-            />
-            <div>
-              <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
-                ABSTracker Portal
-              </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Device, Customer, Vehicle &amp; Dealer Management
-              </p>
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-1 shadow-xs dark:border-slate-700">
+              <img
+                src="/abstracker-logo.jpg"
+                alt="ABSTracker"
+                className="h-full w-full rounded-xl object-contain"
+              />
+            </div>
+            <span className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white">
+              ABSTracker
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 lg:hidden dark:hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="space-y-5 px-3 py-4">
+          {navGroups.map((grp) => {
+            const visibleItems = grp.items.filter((i) => !i.adminOnly || isAdmin);
+            if (visibleItems.length === 0) return null;
+            return (
+              <div key={grp.group}>
+                <div className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {grp.group}
+                </div>
+                <div className="space-y-1">
+                  {visibleItems.map((item) => {
+                    const active = activeView === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => selectView(item.id)}
+                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                          active
+                            ? 'bg-slate-900 text-white shadow-xs dark:bg-rose-600'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          {item.icon}
+                          <span>{item.label}</span>
+                        </span>
+                        {item.badge !== undefined && (
+                          <span
+                            className={`font-mono-num rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              active
+                                ? 'bg-white/15 text-white'
+                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                            }`}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Sidebar Profile Footer */}
+      <div className="border-t border-slate-100 p-3 dark:border-slate-800">
+        <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/70">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white dark:bg-rose-600">
+              {portalUser.name.charAt(0).toUpperCase()}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                {portalUser.name}
+              </div>
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                {portalUser.role}
+              </div>
             </div>
           </div>
 
-          {/* Portal Navigation */}
-          <nav className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950">
-            {navItems
-              .filter((item) => !item.adminOnly || isAdmin)
-              .map((item) => {
-                const active = activeView === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveView(item.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                      active
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                    }`}
-                  >
-                    {item.icon}
-                    <span className="hidden lg:inline">{item.label}</span>
-                    {item.badge !== undefined && (
-                      <span
-                        className={`font-mono-num rounded px-1.5 py-0.5 text-[10px] ${
-                          active
-                            ? 'bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-200'
-                            : 'bg-slate-200/70 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-          </nav>
+          <div className="mt-2.5 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              <span>{darkMode ? 'Light' : 'Dark'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 dark:border-slate-700 dark:bg-slate-900 dark:text-rose-400"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Logout</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
-          {/* Header Actions & Signed-in User */}
-          <div className="flex items-center gap-2">
+  return (
+    <div className="flex min-h-screen bg-[#F4F6FA] text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      {/* Desktop Permanent Left Navigation Sidebar */}
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-slate-200/90 lg:block dark:border-slate-800">
+        {sidebarInner}
+      </aside>
+
+      {/* Mobile Drawer Sidebar */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 flex bg-slate-950/50 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <aside className="h-full w-64 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            {sidebarInner}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Clean Single-Row Top Command Header */}
+        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-200/90 bg-white/95 px-4 backdrop-blur-sm sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden dark:border-slate-700 dark:text-slate-300"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <img
+              src="/abstracker-logo.jpg"
+              alt="ABSTracker"
+              className="h-9 w-9 rounded-xl border border-slate-200 bg-white object-contain p-0.5 lg:hidden dark:border-slate-700"
+            />
+            <h1 className="truncate text-base font-bold tracking-tight text-slate-900 dark:text-white">
+              {VIEW_TITLES[activeView]}
+            </h1>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => selectView('reports')}
+              className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                activeView === 'reports'
+                  ? 'border-sky-500 bg-sky-50 text-sky-700 dark:border-sky-600 dark:bg-sky-950/50 dark:text-sky-300'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+            >
+              <FileBarChart2 className="h-3.5 w-3.5 text-sky-500" />
+              <span>Daily Report</span>
+            </button>
+
             <button
               type="button"
               onClick={() => exportRecordsToExcel(filteredRecords, 'abstracker-devices.xlsx')}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Export</span>
@@ -598,324 +816,337 @@ export function App() {
                   setEditingRecord(null);
                   setFormOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600 dark:hover:bg-rose-700"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600 dark:hover:bg-rose-700"
               >
                 <Plus className="h-4 w-4" />
                 <span>Add Device</span>
               </button>
             )}
+          </div>
+        </header>
 
-            <button
-              type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              title="Toggle Dark Mode"
-              className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-            >
-              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-
-            <div className="hidden xl:flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800">
-              <Shield className="h-3.5 w-3.5 text-rose-500" />
-              <span className="max-w-[140px] truncate font-semibold text-slate-800 dark:text-slate-100" title={portalUser.email}>
-                {portalUser.name}
-              </span>
-              <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600 dark:bg-slate-700 dark:text-slate-200">
-                {portalUser.role}
-              </span>
+        {/* Main Workspace Body */}
+        <main className="mx-auto w-full max-w-[1520px] flex-1 space-y-4 px-4 py-5 sm:px-6">
+          {seedProgress && (
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-semibold text-sky-800 dark:border-sky-900 dark:bg-sky-950/50 dark:text-sky-300">
+              <div className="flex items-center gap-2.5">
+                <Database className="h-4 w-4 animate-pulse shrink-0" />
+                <span>
+                  Syncing records ({seedProgress.done} / {seedProgress.total})
+                </span>
+              </div>
+              <div className="h-1.5 w-32 overflow-hidden rounded-full bg-sky-200 dark:bg-sky-900">
+                <div
+                  className="h-full rounded-full bg-sky-600 transition-all"
+                  style={{ width: `${Math.round((seedProgress.done / seedProgress.total) * 100)}%` }}
+                />
+              </div>
             </div>
+          )}
 
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              title={`Sign out (${portalUser.email})`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-rose-900 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Sign Out</span>
-            </button>
-          </div>
-        </div>
-      </header>
+          {loadError && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+              <span>{loadError}</span>
+            </div>
+          )}
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-5 sm:px-6">
-        {seedProgress && (
-          <div className="flex items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-semibold text-sky-800 dark:border-sky-900 dark:bg-sky-950/50 dark:text-sky-300">
-            <Database className="h-4 w-4 animate-pulse shrink-0" />
-            <span>
-              Syncing initial Excel fleet devices to Cloud Firestore ({seedProgress.done} / {seedProgress.total})...
-            </span>
-          </div>
-        )}
+          {(activeView === 'devices' || activeView === 'analytics') && (
+            <KpiCards records={records} activePreset={activeKpiPreset} onQuickFilter={handleQuickFilter} />
+          )}
 
-        {loadError && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-            <span>{loadError}</span>
-          </div>
-        )}
+          {loading ? (
+            <DashboardSkeletonLoader />
+          ) : activeView === 'devices' ? (
+            <div className="space-y-3">
+              {/* Search & Filter Controls */}
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative min-w-[240px] flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={filters.search}
+                      onChange={(e) => updateFilter('search', e.target.value)}
+                      placeholder="Search customer, phone, vehicle, dealer, IMEI..."
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-8 pl-9 text-sm outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-900"
+                    />
+                    {filters.search && (
+                      <button
+                        type="button"
+                        onClick={() => updateFilter('search', '')}
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
 
-        <KpiCards records={records} activePreset={activeKpiPreset} onQuickFilter={handleQuickFilter} />
+                  <select
+                    value={filters.assignment}
+                    onChange={(e) => updateFilter('assignment', e.target.value as FilterState['assignment'])}
+                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <option value="all">All ({records.length})</option>
+                    <option value="assigned">Assigned</option>
+                    <option value="unassigned">Spare Stock</option>
+                  </select>
 
-        {loading ? (
-          <div className="flex h-64 items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin text-rose-600" />
-            Loading Cloud Firestore database...
-          </div>
-        ) : activeView === 'devices' ? (
-          <div className="space-y-3">
-            {/* Search & Filters Bar */}
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="relative min-w-[260px] flex-1">
-                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={filters.search}
-                    onChange={(e) => updateFilter('search', e.target.value)}
-                    placeholder="Search by customer name, phone, vehicle number, dealer, IMEI, or Vahan Sr No..."
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-9 text-sm outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-900"
-                  />
-                  {filters.search && (
+                  <select
+                    value={filters.dealerName}
+                    onChange={(e) => updateFilter('dealerName', e.target.value)}
+                    className="max-w-[170px] rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <option value="">All Dealers</option>
+                    {uniqueDealers.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                    <option value="__NONE__">Unassigned</option>
+                  </select>
+
+                  <select
+                    value={filters.paymentStatus}
+                    onChange={(e) => updateFilter('paymentStatus', e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <option value="">All Payments</option>
+                    <option value="Due">Due</option>
+                    <option value="Paid">Paid</option>
+                    <option value="Partial">Partial</option>
+                    <option value="__NONE__">Unset</option>
+                  </select>
+
+                  <select
+                    value={filters.esim}
+                    onChange={(e) => updateFilter('esim', e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <option value="">All Providers</option>
+                    <option value="Growspace">Growspace</option>
+                    <option value="Taisys">Taisys</option>
+                    <option value="Sensorise">Sensorise</option>
+                  </select>
+
+                  <select
+                    value={filters.simStatus}
+                    onChange={(e) => updateFilter('simStatus', e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="Active">Active</option>
+                    <option value="__INACTIVE__">Inactive &amp; Provisioned</option>
+                    <option value="Provisioned">Provisioned</option>
+                    <option value="Inactive">Inactive</option>
+                  </select>
+
+                  <select
+                    value={filters.expiryWindow}
+                    onChange={(e) => updateFilter('expiryWindow', e.target.value as FilterState['expiryWindow'])}
+                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <option value="all">All Expiry</option>
+                    <option value="expired">Expired</option>
+                    <option value="soon30">Expiring 30d</option>
+                    <option value="soon90">Expiring 90d</option>
+                    <option value="year2027">2027</option>
+                    <option value="year2028">2028</option>
+                    <option value="none">Not Activated</option>
+                  </select>
+
+                  {hasActiveFilters && (
                     <button
                       type="button"
-                      onClick={() => updateFilter('search', '')}
-                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      onClick={resetFilters}
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-3.5 w-3.5" /> Reset
                     </button>
                   )}
                 </div>
 
-                <select
-                  value={filters.assignment}
-                  onChange={(e) => updateFilter('assignment', e.target.value as FilterState['assignment'])}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                >
-                  <option value="all">All Records ({records.length})</option>
-                  <option value="assigned">Customer or Vehicle Assigned</option>
-                  <option value="unassigned">Unassigned Spare Stock</option>
-                </select>
-
-                <select
-                  value={filters.dealerName}
-                  onChange={(e) => updateFilter('dealerName', e.target.value)}
-                  className="max-w-[175px] rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                >
-                  <option value="">All Dealers</option>
-                  {uniqueDealers.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                  <option value="__NONE__">No Dealer Assigned</option>
-                </select>
-
-                <select
-                  value={filters.paymentStatus}
-                  onChange={(e) => updateFilter('paymentStatus', e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                >
-                  <option value="">All Payments</option>
-                  <option value="Due">Payment Due</option>
-                  <option value="Paid">Paid</option>
-                  <option value="Partial">Partial</option>
-                  <option value="__NONE__">Payment Not Updated</option>
-                </select>
-
-                <select
-                  value={filters.esim}
-                  onChange={(e) => updateFilter('esim', e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                >
-                  <option value="">All SIM Providers</option>
-                  <option value="Growspace">Growspace</option>
-                  <option value="Taisys">Taisys</option>
-                  <option value="Sensorise">Sensorise</option>
-                </select>
-
-                <select
-                  value={filters.simStatus}
-                  onChange={(e) => updateFilter('simStatus', e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                >
-                  <option value="">All Device Statuses</option>
-                  <option value="Active">Active Devices</option>
-                  <option value="__INACTIVE__">Inactive &amp; Provisioned</option>
-                  <option value="Provisioned">Provisioned Stock</option>
-                  <option value="Inactive">Marked Inactive</option>
-                </select>
-
-                <select
-                  value={filters.expiryWindow}
-                  onChange={(e) => updateFilter('expiryWindow', e.target.value as FilterState['expiryWindow'])}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                >
-                  <option value="all">All Expiry Dates</option>
-                  <option value="expired">Expired</option>
-                  <option value="soon30">Expiring Within 30 Days</option>
-                  <option value="soon90">Expiring Within 90 Days</option>
-                  <option value="year2027">Expiring in 2027</option>
-                  <option value="year2028">Expiring in 2028</option>
-                  <option value="none">Not Activated</option>
-                </select>
-
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    onClick={resetFilters}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
-                  >
-                    <X className="h-3.5 w-3.5" /> Reset
-                  </button>
+                {selectedIds.size > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/70">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-white">
+                      <span className="font-mono-num rounded bg-slate-900 px-2 py-0.5 text-white dark:bg-rose-600">
+                        {selectedIds.size}
+                      </span>
+                      <span>selected</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIds(new Set())}
+                        className="text-slate-500 underline hover:text-slate-800 dark:text-slate-400"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canEdit && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleBulkMarkPaid}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Mark Paid
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBulkOpen(true)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-700"
+                          >
+                            <Layers className="h-3.5 w-3.5" /> Bulk Update
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => exportRecordsToExcel(selectedRecordsList, 'abstracker-selected.xlsx')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Export
+                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={handleBulkDeleteRequest}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:bg-slate-800 dark:text-rose-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
 
-              {selectedIds.size > 0 && (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/70">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-white">
-                    <span className="font-mono-num rounded bg-slate-900 px-2 py-0.5 text-white dark:bg-rose-600">
-                      {selectedIds.size}
-                    </span>
-                    <span>selected</span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedIds(new Set())}
-                      className="text-slate-500 underline hover:text-slate-800 dark:text-slate-400"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {canEdit && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={handleBulkMarkPaid}
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Mark Paid
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBulkOpen(true)}
-                          className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-700"
-                        >
-                          <Layers className="h-3.5 w-3.5" /> Bulk Update
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => exportRecordsToExcel(selectedRecordsList, 'abstracker-selected.xlsx')}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
-                    >
-                      <Download className="h-3.5 w-3.5" /> Export
-                    </button>
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={handleBulkDeleteRequest}
-                        className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:bg-slate-800 dark:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" /> Delete
-                      </button>
-                    )}
-                  </div>
+              {records.length === 0 && isAdmin && !seedProgress && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs dark:border-amber-900 dark:bg-amber-950/30">
+                  <strong className="text-slate-900 dark:text-white">Cloud Database is empty.</strong>
+                  <button
+                    type="button"
+                    onClick={() => void handleResetSeed()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 font-semibold text-white hover:bg-slate-800 dark:bg-rose-600"
+                  >
+                    <Database className="h-3.5 w-3.5" /> Sync 795 Records
+                  </button>
                 </div>
               )}
+
+              <SimTable
+                records={visibleRecords}
+                totalFiltered={filteredRecords.length}
+                selectedIds={selectedIds}
+                onToggleSelect={handleToggleSelect}
+                onToggleSelectAllVisible={handleToggleSelectAllVisible}
+                sortField={sortField}
+                sortDirection={sortDirection}
+                onSort={handleSort}
+                onView={(r) => setDrawerRecordId(r.id)}
+                onEdit={(r) => {
+                  setEditingRecord(r);
+                  setFormOpen(true);
+                }}
+                onDelete={handleDeleteRequest}
+                onFilterByDealer={handleFilterByDealer}
+                page={safePage}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={(sz) => {
+                  setPageSize(sz);
+                  setPage(1);
+                }}
+                canEdit={canEdit}
+                canDelete={Boolean(isAdmin)}
+              />
             </div>
-
-            {records.length === 0 && isAdmin && !seedProgress && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs dark:border-amber-900 dark:bg-amber-950/30">
-                <div>
-                  <strong className="text-slate-900 dark:text-white">Cloud Firestore database is empty.</strong>
-                  <p className="text-slate-600 dark:text-slate-400">
-                    Upload the 795 pre-merged Excel devices &amp; customer records to initialize Firestore.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleResetSeed()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 font-semibold text-white hover:bg-slate-800 dark:bg-rose-600"
-                >
-                  <Database className="h-3.5 w-3.5" /> Sync 795 Records Now
-                </button>
-              </div>
-            )}
-
-            <SimTable
-              records={visibleRecords}
-              totalFiltered={filteredRecords.length}
-              selectedIds={selectedIds}
-              onToggleSelect={handleToggleSelect}
-              onToggleSelectAllVisible={handleToggleSelectAllVisible}
-              sortField={sortField}
-              sortDirection={sortDirection}
-              onSort={handleSort}
-              onView={(r) => setDrawerRecordId(r.id)}
-              onEdit={(r) => {
-                setEditingRecord(r);
-                setFormOpen(true);
+          ) : activeView === 'dealers' ? (
+            <DealersView
+              records={records}
+              dealers={dealers}
+              ledgerEntries={ledgerEntries}
+              canEdit={canEdit}
+              onOpenDealerDevices={handleFilterByDealer}
+              onOpenDealerLedger={handleOpenDealerLedger}
+              onEditDealer={(d) => {
+                setDealerModalState(d);
+                setDealerModalOpen(true);
               }}
-              onDelete={handleDeleteRequest}
+              onAddDealer={() => {
+                setDealerModalState({ name: '', rate1Year: 0, rate2Year: 0 });
+                setDealerModalOpen(true);
+              }}
+            />
+          ) : activeView === 'ledger' ? (
+            <LedgerView
+              records={records}
+              dealers={dealers}
+              ledgerEntries={ledgerEntries}
+              currentUser={portalUser}
+              canEdit={canEdit}
+              isAdmin={Boolean(isAdmin)}
+              selectedDealerName={selectedLedgerDealer}
+              onSelectDealerName={setSelectedLedgerDealer}
+              onEditDealer={(d) => {
+                setDealerModalState(d);
+                setDealerModalOpen(true);
+              }}
+              onSaveBulkPricing={canEdit ? handleSaveBulkPricing : undefined}
+              onToast={showToast}
+            />
+          ) : activeView === 'analytics' ? (
+            <AnalyticsPanel
+              records={records}
               onFilterByDealer={handleFilterByDealer}
-              page={safePage}
-              pageSize={pageSize}
-              onPageChange={setPage}
-              onPageSizeChange={(sz) => {
-                setPageSize(sz);
+              onFilterByPayment={(pay) => {
+                setActiveView('devices');
+                setFilters({ ...INITIAL_FILTERS, paymentStatus: pay });
                 setPage(1);
               }}
-              canEdit={canEdit}
-              canDelete={Boolean(isAdmin)}
+              onSelectStatusFilter={(simStatus, assignment = 'all') => {
+                setActiveView('devices');
+                setFilters({ ...INITIAL_FILTERS, simStatus, assignment });
+                setPage(1);
+              }}
+              onSelectProviderFilter={(esim) => {
+                setActiveView('devices');
+                setFilters({ ...INITIAL_FILTERS, esim });
+                setPage(1);
+              }}
+              onSelectExpiring={() => {
+                setActiveView('devices');
+                setFilters({ ...INITIAL_FILTERS, expiryWindow: 'soon90' });
+                setPage(1);
+              }}
             />
-          </div>
-        ) : activeView === 'dealers' ? (
-          <DealersView records={records} onOpenDealerDevices={handleFilterByDealer} />
-        ) : activeView === 'analytics' ? (
-          <AnalyticsPanel
-            records={records}
-            onFilterByDealer={handleFilterByDealer}
-            onFilterByPayment={(pay) => {
-              setActiveView('devices');
-              setFilters({ ...INITIAL_FILTERS, paymentStatus: pay });
-              setPage(1);
-            }}
-            onSelectStatusFilter={(simStatus, assignment = 'all') => {
-              setActiveView('devices');
-              setFilters({ ...INITIAL_FILTERS, simStatus, assignment });
-              setPage(1);
-            }}
-            onSelectProviderFilter={(esim) => {
-              setActiveView('devices');
-              setFilters({ ...INITIAL_FILTERS, esim });
-              setPage(1);
-            }}
-            onSelectExpiring={() => {
-              setActiveView('devices');
-              setFilters({ ...INITIAL_FILTERS, expiryWindow: 'soon90' });
-              setPage(1);
-            }}
-          />
-        ) : activeView === 'logs' ? (
-          <ActivityLogsView
-            logs={activityLogs}
-            records={records}
-            onInspectImei={handleInspectImeiFromLog}
-          />
-        ) : activeView === 'users' && isAdmin ? (
-          <TeamUsersView users={teamUsers} currentUser={portalUser} onToast={showToast} />
-        ) : (
-          <ImportExportView
-            allRecords={records}
-            filteredRecords={filteredRecords}
-            canImport={canEdit}
-            isAdmin={Boolean(isAdmin)}
-            onImport={handleImport}
-            onResetSeed={handleResetSeed}
-          />
-        )}
-      </main>
+          ) : activeView === 'reports' ? (
+            <DailyReportView
+              records={records}
+              dealers={dealers}
+              logs={activityLogs}
+              teamUsers={teamUsers}
+              ledgerEntries={ledgerEntries}
+            />
+          ) : activeView === 'logs' ? (
+            <ActivityLogsView
+              logs={activityLogs}
+              records={records}
+              onInspectImei={handleInspectImeiFromLog}
+            />
+          ) : activeView === 'users' && isAdmin ? (
+            <TeamUsersView users={teamUsers} currentUser={portalUser} onToast={showToast} />
+          ) : (
+            <ImportExportView
+              allRecords={records}
+              filteredRecords={filteredRecords}
+              canImport={canEdit}
+              isAdmin={Boolean(isAdmin)}
+              onImport={handleImport}
+              onResetSeed={handleResetSeed}
+            />
+          )}
+        </main>
+      </div>
 
       {/* Modals & Drawers */}
       <SimDetailDrawer
@@ -940,6 +1171,9 @@ export function App() {
             isOpen={formOpen}
             editingRecord={editingRecord}
             dealerSuggestions={uniqueDealers}
+            dealers={dealers}
+            teamUsers={teamUsers}
+            currentUser={portalUser}
             onClose={() => {
               setFormOpen(false);
               setEditingRecord(null);
@@ -954,6 +1188,16 @@ export function App() {
             onClose={() => setBulkOpen(false)}
             onApply={handleBulkApply}
           />
+
+          <DealerModal
+            isOpen={dealerModalOpen}
+            initialDealer={dealerModalState}
+            onClose={() => {
+              setDealerModalOpen(false);
+              setDealerModalState(null);
+            }}
+            onSave={handleSaveDealer}
+          />
         </>
       )}
 
@@ -963,7 +1207,7 @@ export function App() {
           onClick={() => setConfirmDelete(null)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900"
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">{confirmDelete.title}</h3>
@@ -972,7 +1216,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setConfirmDelete(null)}
-                className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
               >
                 Cancel
               </button>
@@ -983,9 +1227,9 @@ export function App() {
                   setConfirmDelete(null);
                   await fn();
                 }}
-                className="rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                className="rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700"
               >
-                Confirm Delete
+                Delete
               </button>
             </div>
           </div>

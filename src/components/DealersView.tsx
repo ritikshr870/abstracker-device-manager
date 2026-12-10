@@ -1,15 +1,44 @@
 import React from 'react';
-import { Store, Search, ArrowRight, Wallet, CarFront, CheckCircle2 } from 'lucide-react';
-import type { SimRecord } from '../types/sim';
+import {
+  Store,
+  Search,
+  ArrowRight,
+  Wallet,
+  CarFront,
+  CheckCircle2,
+  Plus,
+  Pencil,
+  BookOpen,
+  Phone,
+  MapPin,
+} from 'lucide-react';
+import type { DealerLedgerEntry, DealerProfile, SimRecord } from '../types/sim';
+import { computeDealerAccountStats, formatINR } from '../utils/simHelpers';
 
 interface DealersViewProps {
   records: SimRecord[];
+  dealers: DealerProfile[];
+  ledgerEntries: DealerLedgerEntry[];
+  canEdit: boolean;
   onOpenDealerDevices: (dealerName: string) => void;
+  onOpenDealerLedger: (dealerName: string) => void;
+  onEditDealer: (dealer: {
+    id?: string;
+    name: string;
+    phone?: string;
+    city?: string;
+    rate1Year: number;
+    rate2Year: number;
+    openingBalance?: number;
+    notes?: string;
+  }) => void;
+  onAddDealer: () => void;
 }
 
-interface DealerStats {
+interface MergedDealerCard {
   name: string;
   filterKey: string;
+  profile?: DealerProfile;
   total: number;
   active: number;
   withVehicle: number;
@@ -17,42 +46,79 @@ interface DealerStats {
   dueCount: number;
   bill1: number;
   bill2: number;
+  rate1: number;
+  rate2: number;
+  closingBalance: number;
 }
 
-export const DealersView: React.FC<DealersViewProps> = ({ records, onOpenDealerDevices }) => {
+export const DealersView: React.FC<DealersViewProps> = ({
+  records,
+  dealers,
+  ledgerEntries,
+  canEdit,
+  onOpenDealerDevices,
+  onOpenDealerLedger,
+  onEditDealer,
+  onAddDealer,
+}) => {
   const [query, setQuery] = React.useState('');
 
   const dealerList = React.useMemo(() => {
-    const map = new Map<string, DealerStats>();
-    for (const r of records) {
-      const hasDealer = Boolean(r.dealerName);
-      const key = hasDealer ? r.dealerName : '__NONE__';
-      const label = hasDealer ? r.dealerName : 'Direct / No Dealer Assigned';
-      let item = map.get(key);
-      if (!item) {
-        item = {
-          name: label,
-          filterKey: key,
-          total: 0,
-          active: 0,
-          withVehicle: 0,
-          withCustomer: 0,
-          dueCount: 0,
-          bill1: 0,
-          bill2: 0,
-        };
-        map.set(key, item);
+    const profileMap = new Map<string, DealerProfile>();
+    const names = new Set<string>();
+
+    for (const d of dealers) {
+      if (d.name) {
+        profileMap.set(d.name.toLowerCase(), d);
+        names.add(d.name);
       }
-      item.total++;
-      if (r.simStatus.toLowerCase() === 'active') item.active++;
-      if (r.vehicleNumber) item.withVehicle++;
-      if (r.customerName) item.withCustomer++;
-      if (r.paymentStatus.toLowerCase() === 'due') item.dueCount++;
-      if (r.billTenure === '1') item.bill1++;
-      if (r.billTenure === '2') item.bill2++;
+    }
+    let hasUnassigned = false;
+    for (const r of records) {
+      if (r.dealerName) names.add(r.dealerName);
+      else hasUnassigned = true;
     }
 
-    const sorted = Array.from(map.values()).sort((a, b) => {
+    const merged: MergedDealerCard[] = [];
+    for (const name of names) {
+      const profile = profileMap.get(name.toLowerCase());
+      const acct = computeDealerAccountStats(name, profile, records, ledgerEntries);
+      merged.push({
+        name,
+        filterKey: name,
+        profile,
+        total: acct.matchingDevices.length,
+        active: acct.matchingDevices.filter((r) => r.simStatus.toLowerCase() === 'active').length,
+        withVehicle: acct.matchingDevices.filter((r) => Boolean(r.vehicleNumber)).length,
+        withCustomer: acct.matchingDevices.filter((r) => Boolean(r.customerName)).length,
+        dueCount: acct.matchingDevices.filter((r) => r.paymentStatus.toLowerCase() === 'due').length,
+        bill1: acct.bill1Count,
+        bill2: acct.bill2Count,
+        rate1: acct.rate1,
+        rate2: acct.rate2,
+        closingBalance: acct.closingBalance,
+      });
+    }
+
+    if (hasUnassigned) {
+      const unassigned = records.filter((r) => !r.dealerName);
+      merged.push({
+        name: 'Direct / Unassigned',
+        filterKey: '__NONE__',
+        total: unassigned.length,
+        active: unassigned.filter((r) => r.simStatus.toLowerCase() === 'active').length,
+        withVehicle: unassigned.filter((r) => Boolean(r.vehicleNumber)).length,
+        withCustomer: unassigned.filter((r) => Boolean(r.customerName)).length,
+        dueCount: unassigned.filter((r) => r.paymentStatus.toLowerCase() === 'due').length,
+        bill1: unassigned.filter((r) => r.billTenure === '1').length,
+        bill2: unassigned.filter((r) => r.billTenure === '2').length,
+        rate1: 0,
+        rate2: 0,
+        closingBalance: 0,
+      });
+    }
+
+    const sorted = merged.sort((a, b) => {
       if (a.filterKey === '__NONE__') return 1;
       if (b.filterKey === '__NONE__') return -1;
       return b.total - a.total;
@@ -60,109 +126,192 @@ export const DealersView: React.FC<DealersViewProps> = ({ records, onOpenDealerD
 
     const q = query.trim().toLowerCase();
     if (!q) return sorted;
-    return sorted.filter((d) => d.name.toLowerCase().includes(q));
-  }, [records, query]);
+    return sorted.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        (d.profile?.phone || '').toLowerCase().includes(q) ||
+        (d.profile?.city || '').toLowerCase().includes(q)
+    );
+  }, [records, dealers, ledgerEntries, query]);
 
   const totalDealers = dealerList.filter((d) => d.filterKey !== '__NONE__').length;
-  const totalFittedByDealers = dealerList
-    .filter((d) => d.filterKey !== '__NONE__')
-    .reduce((sum, d) => sum + d.total, 0);
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-900 text-white dark:bg-slate-800">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white dark:bg-slate-800">
             <Store className="h-5 w-5 text-rose-400" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              Dealers &amp; Installation Partners
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {totalDealers} named dealers managing {totalFittedByDealers} fitted devices
-            </p>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Dealers Directory</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{totalDealers} dealers</p>
           </div>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search dealer name..."
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-900"
-          />
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search dealer, phone, city..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            />
+          </div>
+
+          {canEdit && (
+            <button
+              type="button"
+              onClick={onAddDealer}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600 dark:hover:bg-rose-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Dealer
+            </button>
+          )}
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-        {dealerList.map((dealer) => (
-          <div
-            key={dealer.filterKey}
-            className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
-          >
-            <div>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{dealer.name}</h3>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    {dealer.withCustomer} customers · {dealer.bill1} (1Yr) / {dealer.bill2} (2Yr)
-                  </p>
+        {dealerList.map((dealer) => {
+          const isRealDealer = dealer.filterKey !== '__NONE__';
+          return (
+            <div
+              key={dealer.filterKey}
+              className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                      {dealer.name}
+                    </h3>
+                    {(dealer.profile?.phone || dealer.profile?.city) && (
+                      <div className="mt-1 flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        {dealer.profile?.phone && (
+                          <span className="font-mono-num inline-flex items-center gap-1">
+                            <Phone className="h-3 w-3" /> {dealer.profile.phone}
+                          </span>
+                        )}
+                        {dealer.profile?.city && (
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3 w-3" /> {dealer.profile.city}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <span className="font-mono-num shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-bold text-slate-900 dark:bg-slate-800 dark:text-white">
+                    {dealer.total}
+                  </span>
                 </div>
-                <span className="font-mono-num rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-bold text-slate-900 dark:bg-slate-800 dark:text-white">
-                  {dealer.total}
-                </span>
+
+                {isRealDealer && (
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono-num rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                      1Y: {dealer.rate1 > 0 ? formatINR(dealer.rate1) : 'Not set'}
+                    </span>
+                    <span className="font-mono-num rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                      2Y: {dealer.rate2 > 0 ? formatINR(dealer.rate2) : 'Not set'}
+                    </span>
+                    {(dealer.rate1 > 0 || dealer.rate2 > 0 || dealer.closingBalance !== 0) && (
+                      <span
+                        className={`font-mono-num rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                          dealer.closingBalance > 0
+                            ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        }`}
+                      >
+                        Bal: {formatINR(dealer.closingBalance)}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                  <div>
+                    <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                      <span>Active</span>
+                    </div>
+                    <div className="font-mono-num mt-0.5 font-semibold text-slate-900 dark:text-white">
+                      {dealer.active}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                      <CarFront className="h-3.5 w-3.5 text-indigo-500" />
+                      <span>Vehicles</span>
+                    </div>
+                    <div className="font-mono-num mt-0.5 font-semibold text-slate-900 dark:text-white">
+                      {dealer.withVehicle}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                      <Wallet className="h-3.5 w-3.5 text-rose-500" />
+                      <span>Due</span>
+                    </div>
+                    <div
+                      className={`font-mono-num mt-0.5 font-semibold ${
+                        dealer.dueCount > 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-900 dark:text-white'
+                      }`}
+                    >
+                      {dealer.dueCount}
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
-                <div>
-                  <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                    <span>Active</span>
-                  </div>
-                  <div className="font-mono-num mt-0.5 font-semibold text-slate-900 dark:text-white">
-                    {dealer.active}
-                  </div>
-                </div>
-                <div>
-                  <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
-                    <CarFront className="h-3.5 w-3.5 text-indigo-500" />
-                    <span>Vehicles</span>
-                  </div>
-                  <div className="font-mono-num mt-0.5 font-semibold text-slate-900 dark:text-white">
-                    {dealer.withVehicle}
-                  </div>
-                </div>
-                <div>
-                  <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
-                    <Wallet className="h-3.5 w-3.5 text-rose-500" />
-                    <span>Due</span>
-                  </div>
-                  <div
-                    className={`font-mono-num mt-0.5 font-semibold ${
-                      dealer.dueCount > 0
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-slate-900 dark:text-white'
-                    }`}
+              <div className="mt-4 flex items-center gap-2">
+                {isRealDealer && canEdit && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onEditDealer({
+                        id: dealer.profile?.id,
+                        name: dealer.name,
+                        phone: dealer.profile?.phone || '',
+                        city: dealer.profile?.city || '',
+                        rate1Year: dealer.rate1,
+                        rate2Year: dealer.rate2,
+                        openingBalance: dealer.profile?.openingBalance || 0,
+                        notes: dealer.profile?.notes || '',
+                      })
+                    }
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    title="Edit dealer & 1Y/2Y pricing"
                   >
-                    {dealer.dueCount}
-                  </div>
-                </div>
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
+                {isRealDealer && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDealerLedger(dealer.name)}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-sky-500" />
+                    <span>Ledger</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onOpenDealerDevices(dealer.filterKey)}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700"
+                >
+                  <span>Devices ({dealer.total})</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={() => onOpenDealerDevices(dealer.filterKey)}
-              className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <span>View {dealer.total} Devices</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

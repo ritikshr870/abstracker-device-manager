@@ -102,21 +102,32 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
 
         {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
-          {/* Customer & Phone */}
+          {/* Customer & Payment */}
           <section className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
             <div className="mb-2 flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <User className="h-3.5 w-3.5" /> Customer &amp; Payment
               </h3>
-              {canEdit && record.paymentStatus.toLowerCase() === 'due' && (
-                <button
-                  type="button"
-                  onClick={() => onMarkPaid(record)}
-                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
-                >
-                  <CheckCircle2 className="h-3 w-3" /> Mark Paid
-                </button>
-              )}
+              <div className="flex items-center gap-1.5">
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(record)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    <Pencil className="h-3 w-3" /> Edit
+                  </button>
+                )}
+                {canEdit && record.paymentStatus.toLowerCase() === 'due' && (
+                  <button
+                    type="button"
+                    onClick={() => onMarkPaid(record)}
+                    className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <CheckCircle2 className="h-3 w-3" /> Mark Paid
+                  </button>
+                )}
+              </div>
             </div>
             <CopyRow label="Customer Name" value={record.customerName} k="cust" />
             <div className="flex items-center justify-between gap-2 py-2 border-b border-slate-100 dark:border-slate-800/80">
@@ -144,6 +155,15 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
                 )}
               </div>
             </div>
+            {record.customerAddress && (
+              <CopyRow label="City / Address" value={record.customerAddress} k="addr" />
+            )}
+            <CopyRow
+              label="Device Rate"
+              value={record.deviceAmount ? `₹${Number(record.deviceAmount).toLocaleString('en-IN')}` : ''}
+              k="amt"
+              mono
+            />
             <div className="flex items-center justify-between gap-2 pt-2">
               <span className="text-xs text-slate-500 dark:text-slate-400">Payment Status</span>
               <PaymentBadge status={record.paymentStatus} />
@@ -153,7 +173,7 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
           {/* Vehicle & Dealer */}
           <section className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
             <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              <CarFront className="h-3.5 w-3.5" /> Vehicle &amp; Dealer Assignment
+              <CarFront className="h-3.5 w-3.5" /> Vehicle &amp; Dealer
             </h3>
             <CopyRow label="Vehicle Number" value={record.vehicleNumber} k="veh" mono />
             <CopyRow label="Vehicle Type" value={record.vehicleType} k="vtype" />
@@ -164,6 +184,10 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
                 {record.dealerName || '—'}
               </span>
             </div>
+            {record.dealerPhone && <CopyRow label="Dealer Phone" value={record.dealerPhone} k="dphone" mono />}
+            {(record.assignedUserName || record.assignedUserEmail) && (
+              <CopyRow label="Handled By" value={record.assignedUserName || record.assignedUserEmail || ''} k="staff" />
+            )}
             <CopyRow label="Device Model" value={record.model} k="model" />
           </section>
 

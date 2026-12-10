@@ -4,13 +4,16 @@ export interface SimRecord {
   vahanSrNo: string;
   customerName: string;
   mobileNumber: string;
+  customerAddress?: string;
   vehicleType: string;
   vehicleNumber: string;
   dealerName: string;
+  dealerPhone?: string;
   simNumber: string;
   model: string;
   billNetwork: string;
   paymentStatus: string;
+  deviceAmount?: string;
   esim: string;
   simStatus: string;
   activation: string; // DD-MM-YYYY or ""
@@ -18,11 +21,47 @@ export interface SimRecord {
   tenure: string;     // Total Validity e.g. "2 yr 1d"
   billTenure: string; // e.g. "1" or "2"
   notes?: string;
+  assignedUserEmail?: string;
+  assignedUserName?: string;
   updatedAt?: string;
   updatedByEmail?: string;
   updatedByName?: string;
   lastStatusByEmail?: string;
   lastStatusAt?: string;
+}
+
+export interface DealerProfile {
+  id: string;
+  name: string;
+  phone?: string;
+  city?: string;
+  rate1Year: number;
+  rate2Year: number;
+  openingBalance?: number;
+  notes?: string;
+  updatedAt?: string;
+  updatedByEmail?: string;
+  updatedByName?: string;
+}
+
+export type LedgerEntryType = 'PAYMENT_RECEIVED' | 'DEBIT_CHARGE' | 'CREDIT_NOTE' | 'OPENING_BALANCE';
+
+export type LedgerPaymentMode = 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque' | 'Adjustment';
+
+export interface DealerLedgerEntry {
+  id: string;
+  dealerId: string;
+  dealerName: string;
+  date: string; // YYYY-MM-DD
+  type: LedgerEntryType;
+  amount: number;
+  paymentMode?: LedgerPaymentMode;
+  referenceNo?: string;
+  vehicleOrImei?: string;
+  notes?: string;
+  createdAt: string;
+  createdByEmail: string;
+  createdByName: string;
 }
 
 export type SortField =
@@ -63,7 +102,15 @@ export interface FilterState {
   expiryWindow: ExpiryFilter;
 }
 
-export type ActiveView = 'devices' | 'dealers' | 'analytics' | 'logs' | 'users' | 'import-export';
+export type ActiveView =
+  | 'devices'
+  | 'dealers'
+  | 'ledger'
+  | 'analytics'
+  | 'reports'
+  | 'logs'
+  | 'users'
+  | 'import-export';
 
 export type UserRole = 'admin' | 'supervisor' | 'employee' | 'viewer';
 
@@ -95,7 +142,10 @@ export type ActivityAction =
   | 'SEED_SYNCED'
   | 'USER_CREATED'
   | 'USER_UPDATED'
-  | 'USER_DELETED';
+  | 'USER_DELETED'
+  | 'DEALER_UPDATED'
+  | 'LEDGER_ADDED'
+  | 'LEDGER_DELETED';
 
 export interface ActivityLog {
   id: string;

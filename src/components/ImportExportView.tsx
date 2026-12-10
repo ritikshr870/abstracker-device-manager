@@ -245,7 +245,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
         {isAdmin && (
           <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              Sync original 795 Excel records to Cloud Firestore
+              Sync 795 master records to Cloud Database
             </div>
             <button
               type="button"

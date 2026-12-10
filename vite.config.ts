@@ -10,6 +10,7 @@ export default defineConfig({
         manualChunks: {
           xlsx: ['xlsx'],
           icons: ['lucide-react'],
+          firebase: ['firebase/app', 'firebase/auth'],
         },
       },
     },

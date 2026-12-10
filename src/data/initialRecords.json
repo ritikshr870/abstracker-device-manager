@@ -1,6 +1,6 @@
 {
   "seedTotal": 794,
-  "generatedAt": "2026-12-09T17:30:46.152Z",
+  "generatedAt": "2026-12-10T06:50:18.348Z",
   "records": [
     {
       "id": "dev-864000082378436",
@@ -868,19 +868,19 @@
       "mobileNumber": "",
       "vehicleType": "",
       "vehicleNumber": "",
-      "dealerName": "",
+      "dealerName": "Amarjeet Jee",
       "simNumber": "",
       "model": "",
       "billNetwork": "",
       "paymentStatus": "",
       "esim": "Growspace",
-      "simStatus": "Provisioned",
-      "activation": "",
-      "expiry": "",
-      "tenure": "",
+      "simStatus": "Active",
+      "activation": "10-12-2026",
+      "expiry": "10-12-2028",
+      "tenure": "2 yr 1d",
       "billTenure": "2",
       "notes": "",
-      "updatedAt": "2026-12-09T12:00:00.000Z"
+      "updatedAt": "2026-12-10T06:49:04.921Z"
     },
     {
       "id": "dev-864000082410940",
@@ -1066,19 +1066,19 @@
       "mobileNumber": "",
       "vehicleType": "",
       "vehicleNumber": "",
-      "dealerName": "",
+      "dealerName": "Amarjeet Jee",
       "simNumber": "",
       "model": "",
-      "billNetwork": "",
+      "billNetwork": "V+B",
       "paymentStatus": "",
       "esim": "Growspace",
-      "simStatus": "Provisioned",
-      "activation": "",
-      "expiry": "",
-      "tenure": "",
+      "simStatus": "Active",
+      "activation": "10-12-2026",
+      "expiry": "10-12-2028",
+      "tenure": "2 yr 1d",
       "billTenure": "2",
       "notes": "",
-      "updatedAt": "2026-12-09T12:00:00.000Z"
+      "updatedAt": "2026-12-10T06:47:28.781Z"
     },
     {
       "id": "dev-864000082411039",

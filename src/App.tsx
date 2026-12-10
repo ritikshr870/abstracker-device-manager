@@ -14,7 +14,12 @@ import {
   Store,
   BarChart3,
   FileSpreadsheet,
+  LogOut,
+  Loader2,
+  Phone,
 } from 'lucide-react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { auth } from './lib/firebase';
 import type { ActiveView, FilterState, SimRecord, SortDirection, SortField } from './types/sim';
 import {
   bulkDeleteSimRecords,
@@ -41,6 +46,7 @@ import { ImportExportView } from './components/ImportExportView';
 import { SimDetailDrawer } from './components/SimDetailDrawer';
 import { SimFormModal } from './components/SimFormModal';
 import { BulkEditModal } from './components/BulkEditModal';
+import { AuthScreen } from './components/AuthScreen';
 
 const INITIAL_FILTERS: FilterState = {
   search: '',
@@ -54,6 +60,9 @@ const INITIAL_FILTERS: FilterState = {
 };
 
 export function App() {
+  const [currentUser, setCurrentUser] = React.useState<User | null>(null);
+  const [authReady, setAuthReady] = React.useState(false);
+
   const [records, setRecords] = React.useState<SimRecord[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState('');
@@ -107,8 +116,26 @@ export function App() {
   }, []);
 
   React.useEffect(() => {
-    loadData();
-  }, [loadData]);
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  React.useEffect(() => {
+    if (currentUser) {
+      void loadData();
+    } else {
+      setRecords([]);
+      setSelectedIds(new Set());
+      setDrawerRecord(null);
+    }
+  }, [currentUser, loadData]);
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+  };
 
   // Unique dealers sorted cleanly for filters and autocomplete
   const uniqueDealers = React.useMemo(() => {
@@ -351,6 +378,26 @@ export function App() {
     { id: 'import-export', label: 'Import / Export', icon: <FileSpreadsheet className="h-4 w-4" /> },
   ];
 
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F6F7F9] text-slate-700 dark:bg-slate-950 dark:text-slate-300">
+        <img
+          src="/abstracker-logo.jpg"
+          alt="ABSTracker Logo"
+          className="h-14 w-14 rounded-2xl border border-slate-200 bg-white object-contain p-1 shadow-xs dark:border-slate-800"
+        />
+        <div className="mt-4 flex items-center gap-2 text-xs font-semibold">
+          <Loader2 className="h-4 w-4 animate-spin text-rose-600" />
+          <span>Checking session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <AuthScreen darkMode={darkMode} onToggleDarkMode={() => setDarkMode((d) => !d)} />;
+  }
+
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Crisp Opaque Top Navbar */}
@@ -377,7 +424,27 @@ export function App() {
           <nav className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950">
             {navItems.map((item) => {
               const active = activeView === item.id;
-              return (
+              if (!authReady) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F6F7F9] text-slate-700 dark:bg-slate-950 dark:text-slate-300">
+        <img
+          src="/abstracker-logo.jpg"
+          alt="ABSTracker Logo"
+          className="h-14 w-14 rounded-2xl border border-slate-200 bg-white object-contain p-1 shadow-xs dark:border-slate-800"
+        />
+        <div className="mt-4 flex items-center gap-2 text-xs font-semibold">
+          <Loader2 className="h-4 w-4 animate-spin text-rose-600" />
+          <span>Checking session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <AuthScreen darkMode={darkMode} onToggleDarkMode={() => setDarkMode((d) => !d)} />;
+  }
+
+  return (
                 <button
                   key={item.id}
                   type="button"
@@ -436,6 +503,21 @@ export function App() {
               className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
             >
               {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+
+            <div className="hidden lg:flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+              <Phone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="font-mono-num">{currentUser.phoneNumber || 'Authenticated'}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              title="Sign Out"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-rose-900 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </div>

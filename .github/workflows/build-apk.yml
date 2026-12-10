@@ -53,7 +53,15 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease --no-daemon
+          set +e
+          ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace > /tmp/gradle-build.log 2>&1
+          STATUS=$?
+          cat /tmp/gradle-build.log
+          if [ $STATUS -ne 0 ]; then
+            ERR_MSG=$(tail -n 35 /tmp/gradle-build.log | tr '\n' ' ')
+            echo "::error::Gradle failed: $ERR_MSG"
+            exit $STATUS
+          fi
 
       - name: Sign Release APK and Collect Outputs
         run: |

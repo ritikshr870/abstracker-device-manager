@@ -1,6 +1,7 @@
 package com.abstracker.portal;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -21,6 +22,7 @@ import androidx.work.WorkerParameters;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -37,6 +39,7 @@ public class EdgeSyncWorker extends Worker {
         super(context, params);
     }
 
+    @SuppressLint("MissingPermission")
     @NonNull
     @Override
     public Result doWork() {
@@ -60,7 +63,7 @@ public class EdgeSyncWorker extends Worker {
         HttpURLConnection conn = null;
         try {
             String endpoint = edgeUrl + "/api/push/apk-feed?since=" + lastSeenMs;
-            URL url = new URL(endpoint);
+            URL url = URI.create(endpoint).toURL();
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(10000);
@@ -121,7 +124,7 @@ public class EdgeSyncWorker extends Worker {
                             launchIntent.putExtra("notifRoom", roomId);
                         }
 
-                        int notifId = Math.abs(itemId.hashCode());
+                        int notifId = itemId.hashCode() & 0x7fffffff;
                         PendingIntent pi = PendingIntent.getActivity(
                             ctx,
                             notifId,

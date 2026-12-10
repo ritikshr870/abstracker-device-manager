@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Store, AlertCircle } from 'lucide-react';
 import type { DealerProfile } from '../types/sim';
+import { formatAuthError } from '../lib/firebase';
 
 interface DealerModalProps {
   isOpen: boolean;
@@ -95,7 +96,7 @@ export const DealerModal: React.FC<DealerModalProps> = ({
       );
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save dealer');
+      setError(formatAuthError(err));
     } finally {
       setSaving(false);
     }

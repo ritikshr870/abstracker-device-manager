@@ -43,7 +43,7 @@ service cloud.firestore {
       );
     }
 
-    // Team user directory (Admin manages employees/roles; users can read own profile)
+    // Team user directory (Admin manages employees/roles; users can read/update own timestamp)
     match /users/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if isSignedIn() && (
@@ -87,6 +87,11 @@ service cloud.firestore {
       allow read: if isSupervisor() || (isActiveUser() && resource.data.actorUid == request.auth.uid);
       allow create: if isActiveUser() && request.resource.data.actorUid == request.auth.uid;
       allow update, delete: if false;
+    }
+
+    // Block all other unmatched collections
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

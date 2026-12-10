@@ -22,10 +22,13 @@ import {
   BookOpen,
   FileBarChart2,
   Menu,
+  Copy,
+  ShieldCheck,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth, formatAuthError } from './lib/firebase';
 import {
+  COMPLETE_FIRESTORE_RULES,
   bulkDeleteDeviceRecords,
   bulkUpdateDeviceRecords,
   checkDevicesEmpty,
@@ -116,6 +119,8 @@ export function App() {
   const [teamUsers, setTeamUsers] = React.useState<PortalUser[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState('');
+  const [cloudNeedsSync, setCloudNeedsSync] = React.useState(false);
+  const [rulesModalOpen, setRulesModalOpen] = React.useState(false);
   const [seedProgress, setSeedProgress] = React.useState<{ done: number; total: number } | null>(null);
 
   const [activeView, setActiveView] = React.useState<ActiveView>('devices');
@@ -209,10 +214,13 @@ export function App() {
     const unsubDevices = subscribeDevices(
       (list) => {
         setRecords(list);
+        setCloudNeedsSync(list.length === 0);
+        if (list.length > 0) setLoadError('');
         setLoading(false);
       },
       (err) => {
         setLoadError(formatAuthError(err));
+        setCloudNeedsSync(true);
         setRecords((prev) => (prev.length > 0 ? prev : getBundledInitialRecords()));
         setLoading(false);
       }
@@ -220,14 +228,18 @@ export function App() {
 
     const unsubDealers = subscribeDealers(
       (list) => setDealers(list),
-      () => {}
+      (err) => {
+        setLoadError((prev) => prev || formatAuthError(err));
+      }
     );
 
     const isLimited = portalUser.role === 'employee' || portalUser.role === 'viewer';
     const unsubLedger = !isLimited
       ? subscribeLedgerEntries(
           (list) => setLedgerEntries(list),
-          () => {}
+          (err) => {
+            setLoadError((prev) => prev || formatAuthError(err));
+          }
         )
       : undefined;
 
@@ -601,12 +613,19 @@ export function App() {
   const handleResetSeed = async () => {
     if (!portalUser || !isAdmin) return;
     setSeedProgress({ done: 0, total: 795 });
+    setLoadError('');
     try {
       const count = await seedInitialDevicesToFirestore(portalUser, (done, total) => {
         setSeedProgress({ done, total });
       });
       setSelectedIds(new Set());
-      showToast(`Synced ${count} records`);
+      setCloudNeedsSync(false);
+      showToast(`Pushed ${count} devices & dealers to Cloud Database`);
+    } catch (err) {
+      const msg = formatAuthError(err);
+      setLoadError(msg);
+      showToast(msg, 'err');
+      throw err;
     } finally {
       setSeedProgress(null);
     }
@@ -900,9 +919,39 @@ export function App() {
             </div>
           )}
 
-          {loadError && (
-            <div className="flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-              <span>{loadError}</span>
+          {(loadError || (cloudNeedsSync && isAdmin)) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <span>
+                  {loadError || 'Cloud Database has 0 live records. Push master data to begin syncing.'}
+                </span>
+              </div>
+              {isAdmin && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(COMPLETE_FIRESTORE_RULES);
+                      setRulesModalOpen(true);
+                      showToast('Copied complete security rules');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-300"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>View / Copy Rules Code</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(seedProgress)}
+                    onClick={() => void handleResetSeed().catch(() => {})}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-rose-600"
+                  >
+                    <Database className="h-3.5 w-3.5" />
+                    <span>Push All Data (795 Devices &amp; Dealers)</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1360,6 +1409,49 @@ export function App() {
                 Delete
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {rulesModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onClick={() => setRulesModalOpen(false)}
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-emerald-500" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Complete Cloud Security Rules
+                </h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(COMPLETE_FIRESTORE_RULES);
+                    showToast('Rules copied to clipboard');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600"
+                >
+                  <Copy className="h-3.5 w-3.5" /> Copy Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRulesModalOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <pre className="mt-3 flex-1 overflow-auto rounded-xl border border-slate-200 bg-slate-950 p-4 font-mono text-[11px] leading-relaxed text-emerald-300 dark:border-slate-800">
+              {COMPLETE_FIRESTORE_RULES}
+            </pre>
           </div>
         </div>
       )}

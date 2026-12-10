@@ -1,7 +1,9 @@
 import React from 'react';
-import { Upload, Download, FileSpreadsheet, RotateCcw, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Upload, Download, FileSpreadsheet, RotateCcw, CheckCircle2, AlertCircle, Copy } from 'lucide-react';
 import type { SimRecord } from '../types/sim';
 import { exportRecordsToCsv, exportRecordsToExcel, parseSpreadsheetFile } from '../utils/simHelpers';
+import { formatAuthError } from '../lib/firebase';
+import { COMPLETE_FIRESTORE_RULES } from '../services/firestorePortalService';
 
 interface ImportExportViewProps {
   allRecords: SimRecord[];
@@ -62,12 +64,21 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
 
   const handleReset = async () => {
     setBusy(true);
+    setErrMsg('');
+    setStatusMsg('');
     try {
       await onResetSeed();
-      setStatusMsg('Restored ABSTracker portal dataset to merged seed state.');
+      setStatusMsg('Pushed 795 devices and dealers to Cloud Database.');
+    } catch (err) {
+      setErrMsg(formatAuthError(err));
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleCopyRules = () => {
+    navigator.clipboard.writeText(COMPLETE_FIRESTORE_RULES);
+    setStatusMsg('Copied complete security rules to clipboard.');
   };
 
   return (
@@ -243,18 +254,27 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
         </div>
 
         {isAdmin && (
-          <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              Sync 795 master records to Cloud Database
+              Push all 795 master records &amp; dealers to Cloud Database
             </div>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleReset}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> Sync 795 Records
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyRules}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <Copy className="h-3.5 w-3.5" /> Copy Rules
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleReset}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-rose-600"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> {busy ? 'Pushing...' : 'Push All 795 Records'}
+              </button>
+            </div>
           </div>
         )}
       </div>

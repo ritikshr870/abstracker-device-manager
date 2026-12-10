@@ -42,6 +42,98 @@ const LEDGER_COL = 'dealerLedger';
 const USERS_COL = 'users';
 const LOGS_COL = 'activityLogs';
 
+export const COMPLETE_FIRESTORE_RULES = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userEmail() {
+      return isSignedIn() && request.auth.token.email != null
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isRootAdmin() {
+      return userEmail() == 'abstracker@gmail.com'
+        || userEmail() == 'shrdevlopers@gmail.com';
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isRootAdmin() || (userDocExists() && userData().active == true);
+    }
+
+    function isAdmin() {
+      return isRootAdmin() || (isActiveUser() && userData().role == 'admin');
+    }
+
+    function isSupervisor() {
+      return isAdmin() || (isActiveUser() && userData().role == 'supervisor');
+    }
+
+    function isEditor() {
+      return isAdmin() || (
+        isActiveUser() &&
+        userData().role in ['employee', 'supervisor']
+      );
+    }
+
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isSignedIn() && (
+        isAdmin() ||
+        (request.auth.uid == uid && isRootAdmin())
+      );
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        (
+          request.auth.uid == uid &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.active == resource.data.active
+        )
+      );
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    match /devices/{deviceId} {
+      allow read: if isActiveUser();
+      allow create, update: if isEditor();
+      allow delete: if isAdmin();
+    }
+
+    match /dealers/{dealerId} {
+      allow read: if isActiveUser();
+      allow create, update: if isSupervisor();
+      allow delete: if isAdmin();
+    }
+
+    match /dealerLedger/{entryId} {
+      allow read: if isSupervisor();
+      allow create: if isSupervisor();
+      allow update, delete: if isAdmin();
+    }
+
+    match /activityLogs/{logId} {
+      allow read: if isSupervisor() || (isActiveUser() && resource.data.actorUid == request.auth.uid);
+      allow create: if isActiveUser() && request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}`;
+
 const EDITABLE_FIELDS: (keyof Omit<SimRecord, 'id' | 'updatedAt'>)[] = [
   'imei',
   'vahanSrNo',
@@ -276,21 +368,55 @@ export async function seedInitialDevicesToFirestore(
   const src = (initialSnapshot as { records: SimRecord[] }).records;
   const BATCH_LIMIT = 400;
 
+  // Ensure current Admin user profile is persisted cleanly
+  await setDoc(doc(db, USERS_COL, actor.uid), stripUndefined({ ...actor }), { merge: true });
+
+  // Push all 795 devices in batches
   for (let i = 0; i < src.length; i += BATCH_LIMIT) {
     const chunk = src.slice(i, i + BATCH_LIMIT);
     const batch = writeBatch(db);
     for (const rec of chunk) {
       const ref = doc(db, DEVICES_COL, rec.id);
       const { id: _ignoreId, ...rest } = rec;
-      batch.set(ref, stripUndefined({ ...rest }));
+      batch.set(ref, stripUndefined({ ...rest }), { merge: true });
     }
     await batch.commit();
     onProgress?.(Math.min(src.length, i + chunk.length), src.length);
   }
 
+  // Also ensure every dealer discovered in initial records has a dealer directory doc
+  const existingDealersSnap = await getDocs(collection(db, DEALERS_COL));
+  const existingDealerIds = new Set(existingDealersSnap.docs.map((d) => d.id));
+  const uniqueNames = Array.from(new Set(src.map((r) => cleanFieldValue(r.dealerName)).filter(Boolean)));
+  const missingDealers = uniqueNames.filter((name) => !existingDealerIds.has(makeDealerDocId(name)));
+  const now = new Date().toISOString();
+  for (let i = 0; i < missingDealers.length; i += BATCH_LIMIT) {
+    const chunk = missingDealers.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
+    for (const name of chunk) {
+      const dId = makeDealerDocId(name);
+      batch.set(
+        doc(db, DEALERS_COL, dId),
+        {
+          name,
+          phone: '',
+          city: '',
+          rate1Year: 0,
+          rate2Year: 0,
+          openingBalance: 0,
+          updatedAt: now,
+          updatedByEmail: actor.email,
+          updatedByName: actor.name,
+        },
+        { merge: true }
+      );
+    }
+    await batch.commit();
+  }
+
   await recordActivityLog(actor, {
     action: 'SEED_SYNCED',
-    summary: `Synced ${src.length} initial fleet & customer devices to Cloud Database`,
+    summary: `Pushed ${src.length} devices and ${uniqueNames.length} dealers to Cloud Database`,
   });
 
   return src.length;
@@ -375,7 +501,7 @@ export async function updateDeviceRecord(
       : {}),
   });
 
-  await updateDoc(doc(db, DEVICES_COL, existing.id), updateFields);
+  await setDoc(doc(db, DEVICES_COL, existing.id), updateFields, { merge: true });
 
   let action: ActivityAction = 'DEVICE_UPDATED';
   if (statusChanged) {
@@ -804,24 +930,29 @@ export async function saveDealerProfile(
 
   await setDoc(doc(db, DEALERS_COL, id), data, { merge: true });
 
-  if (
-    renameDevices &&
-    renameDevices.previousName &&
-    renameDevices.previousName !== cleanName &&
-    renameDevices.matchingRecords.length > 0
-  ) {
+  const nameChanged =
+    Boolean(renameDevices?.previousName) && renameDevices!.previousName !== cleanName;
+  const matching = renameDevices?.matchingRecords || [];
+
+  if (matching.length > 0 && (nameChanged || Boolean(data.phone))) {
     const BATCH_LIMIT = 400;
-    for (let i = 0; i < renameDevices.matchingRecords.length; i += BATCH_LIMIT) {
-      const chunk = renameDevices.matchingRecords.slice(i, i + BATCH_LIMIT);
+    for (let i = 0; i < matching.length; i += BATCH_LIMIT) {
+      const chunk = matching.slice(i, i + BATCH_LIMIT);
       const batch = writeBatch(db);
       for (const rec of chunk) {
-        batch.update(doc(db, DEVICES_COL, rec.id), {
-          dealerName: cleanName,
-          ...(data.phone ? { dealerPhone: data.phone } : {}),
-          updatedAt: now,
-          updatedByEmail: actor.email,
-          updatedByName: actor.name,
-        });
+        const sanitized = sanitizeDeviceInput(rec);
+        batch.set(
+          doc(db, DEVICES_COL, rec.id),
+          stripUndefined({
+            ...sanitized,
+            dealerName: cleanName,
+            ...(data.phone ? { dealerPhone: data.phone } : {}),
+            updatedAt: now,
+            updatedByEmail: actor.email,
+            updatedByName: actor.name,
+          }),
+          { merge: true }
+        );
       }
       await batch.commit();
     }

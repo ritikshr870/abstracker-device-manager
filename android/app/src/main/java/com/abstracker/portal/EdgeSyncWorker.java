@@ -33,7 +33,7 @@ public class EdgeSyncWorker extends Worker {
     public static final String KEY_EDGE_URL = "edge_url";
     public static final String KEY_DEVICE_TOKEN = "device_token";
     public static final String KEY_LAST_SEEN_MS = "last_seen_ms";
-    private static final String CHANNEL_ID = "abstracker_alerts";
+    public static final String CHANNEL_ID = "abstracker_alerts";
 
     public EdgeSyncWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
@@ -51,6 +51,14 @@ public class EdgeSyncWorker extends Worker {
 
         if (edgeUrl.isEmpty() || deviceToken.isEmpty()) {
             return Result.success();
+        }
+
+        // Keep realtime foreground socket alive whenever watchdog runs
+        try {
+            Intent svc = new Intent(ctx, AbsRealtimeService.class);
+            ContextCompat.startForegroundService(ctx, svc);
+        } catch (Exception ignored) {
+            // OS may disallow background FGS start until battery exemption is granted
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -93,62 +101,18 @@ public class EdgeSyncWorker extends Worker {
             JSONArray items = json.optJSONArray("items");
 
             if (items != null && items.length() > 0) {
-                ensureNotificationChannel(ctx);
-                NotificationManager nm =
-                    (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm != null) {
-                    Bitmap largeIcon = null;
-                    int mipId = ctx.getResources().getIdentifier("ic_launcher", "mipmap", ctx.getPackageName());
-                    if (mipId != 0) {
-                        largeIcon = BitmapFactory.decodeResource(ctx.getResources(), mipId);
-                    }
-                    int smallIconId = ctx.getResources().getIdentifier("ic_stat_abstracker", "drawable", ctx.getPackageName());
-                    if (smallIconId == 0) {
-                        smallIconId = android.R.drawable.ic_dialog_info;
-                    }
-
-                    int limit = Math.min(items.length(), 5);
-                    for (int i = 0; i < limit; i++) {
-                        JSONObject item = items.optJSONObject(i);
-                        if (item == null) continue;
-                        String itemId = item.optString("id", String.valueOf(System.currentTimeMillis() + i));
-                        String title = item.optString("title", "ABSTracker Alert");
-                        String body = item.optString("body", "New team update received.");
-                        String view = item.optString("view", "devices");
-                        String roomId = item.optString("roomId", "");
-
-                        Intent launchIntent = new Intent(ctx, MainActivity.class);
-                        launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                        launchIntent.putExtra("notifView", view);
-                        if (!roomId.isEmpty()) {
-                            launchIntent.putExtra("notifRoom", roomId);
-                        }
-
-                        int notifId = itemId.hashCode() & 0x7fffffff;
-                        PendingIntent pi = PendingIntent.getActivity(
-                            ctx,
-                            notifId,
-                            launchIntent,
-                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                        );
-
-                        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_ID)
-                            .setSmallIcon(smallIconId)
-                            .setColor(Color.parseColor("#E11D48"))
-                            .setContentTitle(title)
-                            .setContentText(body)
-                            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
-                            .setPriority(NotificationCompat.PRIORITY_HIGH)
-                            .setDefaults(NotificationCompat.DEFAULT_ALL)
-                            .setAutoCancel(true)
-                            .setContentIntent(pi);
-
-                        if (largeIcon != null) {
-                            builder.setLargeIcon(largeIcon);
-                        }
-
-                        nm.notify(notifId, builder.build());
-                    }
+                int limit = Math.min(items.length(), 6);
+                for (int i = 0; i < limit; i++) {
+                    JSONObject item = items.optJSONObject(i);
+                    if (item == null) continue;
+                    showAlertNotification(
+                        ctx,
+                        item.optString("id", String.valueOf(System.currentTimeMillis() + i)),
+                        item.optString("title", "ABSTracker Alert"),
+                        item.optString("body", "New team update received."),
+                        item.optString("view", "devices"),
+                        item.optString("roomId", "")
+                    );
                 }
             }
 
@@ -163,7 +127,72 @@ public class EdgeSyncWorker extends Worker {
         }
     }
 
-    private void ensureNotificationChannel(Context ctx) {
+    @SuppressLint("MissingPermission")
+    public static void showAlertNotification(
+        Context ctx,
+        String itemId,
+        String title,
+        String body,
+        String view,
+        String roomId
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+        }
+
+        ensureNotificationChannel(ctx);
+        NotificationManager nm =
+            (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        Bitmap largeIcon = null;
+        int mipId = ctx.getResources().getIdentifier("ic_launcher", "mipmap", ctx.getPackageName());
+        if (mipId != 0) {
+            largeIcon = BitmapFactory.decodeResource(ctx.getResources(), mipId);
+        }
+        int smallIconId = ctx.getResources().getIdentifier("ic_stat_abstracker", "drawable", ctx.getPackageName());
+        if (smallIconId == 0) {
+            smallIconId = android.R.drawable.ic_dialog_info;
+        }
+
+        Intent launchIntent = new Intent(ctx, MainActivity.class);
+        launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        launchIntent.putExtra("notifView", view != null && !view.isEmpty() ? view : "devices");
+        if (roomId != null && !roomId.isEmpty()) {
+            launchIntent.putExtra("notifRoom", roomId);
+        }
+
+        int notifId = itemId.hashCode() & 0x7fffffff;
+        PendingIntent pi = PendingIntent.getActivity(
+            ctx,
+            notifId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+            .setSmallIcon(smallIconId)
+            .setColor(Color.parseColor("#E11D48"))
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(pi);
+
+        if (largeIcon != null) {
+            builder.setLargeIcon(largeIcon);
+        }
+
+        nm.notify(notifId, builder.build());
+    }
+
+    public static void ensureNotificationChannel(Context ctx) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm =
             (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -175,7 +204,7 @@ public class EdgeSyncWorker extends Worker {
             "ABSTracker Messages & Alerts",
             NotificationManager.IMPORTANCE_HIGH
         );
-        channel.setDescription("Live team chat messages and fleet device notifications");
+        channel.setDescription("Zero-latency team chat messages and fleet notifications");
         channel.enableVibration(true);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannel(channel);

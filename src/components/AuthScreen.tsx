@@ -88,9 +88,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
           {/* Enlarged Clean Brand Mark */}
           <div className="flex items-center justify-center md:justify-start">
             <div className="flex items-center gap-3.5">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-sm">
+              <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-sm">
                 <img
-                  src="/abstracker-logo.svg"
+                  src="/abstracker-logo.png"
                   alt="ABSTracker"
                   className="h-full w-full object-contain"
                 />

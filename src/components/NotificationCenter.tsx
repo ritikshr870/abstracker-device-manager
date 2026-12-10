@@ -11,24 +11,21 @@ import {
   MessageSquare,
   RefreshCw,
   Send,
-  Settings2,
   ShieldCheck,
   Smartphone,
   Sparkles,
   Trash2,
-  Volume2,
   X,
+  Zap,
 } from 'lucide-react';
 import type { ActiveView, PortalUser } from '../types/sim';
 import type { NotificationPermissionState } from '../services/notificationService';
 import type {
   EdgeFeedItem,
   EdgePushCategory,
-  EdgePushPrefs,
   EdgePushStatus,
   PushRegistrationMode,
 } from '../services/edgePushService';
-import { DEFAULT_EDGE_PREFS } from '../services/edgePushService';
 
 export interface LocalNotificationFeedItem {
   id: string;
@@ -46,9 +43,9 @@ interface NotificationCenterProps {
   isOpen: boolean;
   onClose: () => void;
   pushPermission: NotificationPermissionState;
-  edgeSubscribed: boolean;
+  wsConnected: boolean;
+  batteryUnrestricted: boolean;
   pushMode: PushRegistrationMode;
-  pushDiagnostic?: string;
   edgeStatus: EdgePushStatus | null;
   edgeLoading: boolean;
   localFeed: LocalNotificationFeedItem[];
@@ -58,10 +55,9 @@ interface NotificationCenterProps {
   isAdmin: boolean;
   isLimitedWorker: boolean;
   teamUsers: PortalUser[];
-  onEnablePush: () => Promise<void>;
+  onRequestPermissions: () => Promise<void>;
   onSendTestPush: () => Promise<void>;
   onRefreshEdge: () => Promise<void>;
-  onUpdatePrefs: (patch: Partial<EdgePushPrefs>) => Promise<void>;
   onSendBroadcast: (payload: { title: string; body: string; targetEmail?: string }) => Promise<void>;
   onClearAll: () => Promise<void>;
   onMarkAllRead: () => void;
@@ -114,9 +110,9 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   isOpen,
   onClose,
   pushPermission,
-  edgeSubscribed,
+  wsConnected,
+  batteryUnrestricted,
   pushMode,
-  pushDiagnostic,
   edgeStatus,
   edgeLoading,
   localFeed,
@@ -126,10 +122,9 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   isAdmin,
   isLimitedWorker,
   teamUsers,
-  onEnablePush,
+  onRequestPermissions,
   onSendTestPush,
   onRefreshEdge,
-  onUpdatePrefs,
   onSendBroadcast,
   onClearAll,
   onMarkAllRead,
@@ -137,16 +132,13 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   onSelectFleetFilter,
 }) => {
   const [tab, setTab] = React.useState<'all' | 'chat' | 'devices' | 'alerts'>('all');
-  const [prefsOpen, setPrefsOpen] = React.useState(false);
   const [broadcastOpen, setBroadcastOpen] = React.useState(false);
   const [bTitle, setBTitle] = React.useState('');
   const [bBody, setBBody] = React.useState('');
   const [bTarget, setBTarget] = React.useState('');
   const [sendingBroadcast, setSendingBroadcast] = React.useState(false);
-  const [busyPush, setBusyPush] = React.useState(false);
   const [testingPush, setTestingPush] = React.useState(false);
-
-  const prefs = edgeStatus?.prefs || DEFAULT_EDGE_PREFS;
+  const [requestingPerm, setRequestingPerm] = React.useState(false);
 
   const mergedFeed = React.useMemo(() => {
     const map = new Map<
@@ -215,27 +207,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   if (!isOpen) return null;
 
   const teamDevicesCount = edgeStatus?.teamDevicesCount || 0;
-  const isBackgroundConnected = edgeSubscribed || pushMode !== 'none';
-
-  const statusHeadline =
-    pushMode === 'webpush'
-      ? 'Cloudflare Web Push Active'
-      : pushMode === 'android-apk'
-        ? 'Android Background Worker Active'
-        : pushMode === 'edge-sync'
-          ? 'Cloudflare Edge Sync Active'
-          : pushPermission === 'denied'
-            ? 'Browser Blocked Notifications'
-            : 'Enable Background Push Alerts';
-
-  const handleEnable = async () => {
-    setBusyPush(true);
-    try {
-      await onEnablePush();
-    } finally {
-      setBusyPush(false);
-    }
-  };
+  const needsOsPermission = pushPermission !== 'granted' || !batteryUnrestricted;
 
   const handleTest = async () => {
     setTestingPush(true);
@@ -243,6 +215,15 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
       await onSendTestPush();
     } finally {
       setTestingPush(false);
+    }
+  };
+
+  const handlePermissionFix = async () => {
+    setRequestingPerm(true);
+    try {
+      await onRequestPermissions();
+    } finally {
+      setRequestingPerm(false);
     }
   };
 
@@ -282,22 +263,22 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Notification Center
+                Notifications
               </h2>
               <div className="flex items-center gap-1.5 text-[11px] font-medium">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    isBackgroundConnected
-                      ? 'bg-emerald-500'
-                      : pushPermission === 'denied'
-                        ? 'bg-rose-500'
-                        : 'bg-amber-500'
-                  }`}
-                />
+                <span className="relative flex h-2 w-2">
+                  {wsConnected && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      wsConnected ? 'bg-emerald-500' : 'bg-sky-500'
+                    }`}
+                  />
+                </span>
                 <span className="text-slate-500 dark:text-slate-400">
-                  {isBackgroundConnected
-                    ? `Cloudflare Edge Connected${teamDevicesCount > 0 ? ` · ${teamDevicesCount} active` : ''}`
-                    : 'Setup Required'}
+                  {wsConnected ? '0ms Live Socket' : 'Edge Auto Sync'}
+                  {teamDevicesCount > 0 ? ` · ${teamDevicesCount} team devices` : ''}
                 </span>
               </div>
             </div>
@@ -308,21 +289,9 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               type="button"
               onClick={() => void onRefreshEdge()}
               className="rounded-xl p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-              title="Sync alerts"
+              title="Refresh feed"
             >
               <RefreshCw className={`h-4 w-4 ${edgeLoading ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setPrefsOpen((o) => !o)}
-              className={`rounded-xl p-2 transition ${
-                prefsOpen
-                  ? 'bg-slate-900 text-white dark:bg-rose-600'
-                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
-              }`}
-              title="Preferences"
-            >
-              <Settings2 className="h-4 w-4" />
             </button>
             <button
               type="button"
@@ -337,33 +306,38 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3.5">
-          {/* Cloudflare Edge Background Push Status Card */}
+          {/* Automatic Background Engine Status Card */}
           <div className="rounded-2xl border border-slate-200/90 bg-linear-to-br from-slate-50 to-white p-3.5 shadow-2xs dark:border-slate-800 dark:from-slate-800/70 dark:to-slate-900">
             <div className="flex items-start gap-2.5">
               <div
                 className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
-                  isBackgroundConnected
-                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                    : pushPermission === 'denied'
-                      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                      : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                  needsOsPermission
+                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                    : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                 }`}
               >
-                {pushPermission === 'denied' ? (
+                {needsOsPermission ? (
                   <AlertCircle className="h-4 w-4" />
                 ) : (
-                  <Cloud className="h-4 w-4" />
+                  <Zap className="h-4 w-4" />
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-bold text-slate-900 dark:text-white">
-                  {statusHeadline}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    {pushMode === 'android-apk'
+                      ? 'Android Always-On Background Service'
+                      : pushMode === 'webpush'
+                        ? 'Cloudflare Web Push + Live Socket'
+                        : 'Cloudflare Live Socket Active'}
+                  </span>
                 </div>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                  {pushDiagnostic ||
-                    (isBackgroundConnected
-                      ? 'Subscribed to Cloudflare Workers Edge for instant Team Chat, SIM activation, and renewal digests.'
-                      : 'Tap Enable Background Push to register this device on Cloudflare Workers Edge.')}
+                  {pushPermission === 'denied'
+                    ? 'OS notification permission is blocked. Tap Allow Permission or enable Notifications in system settings.'
+                    : !batteryUnrestricted
+                      ? 'Allow unrestricted battery background access so Android never pauses instant alerts when locked.'
+                      : 'Automatic zero-latency alerts active for messages, SIM activations, payments, and Cron digests.'}
                 </p>
               </div>
             </div>
@@ -380,10 +354,10 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                     {d.channel && (
                       <span className="rounded bg-slate-100 px-1 text-[9px] uppercase text-slate-500 dark:bg-slate-700 dark:text-slate-300">
                         {d.channel === 'webpush'
-                          ? 'VAPID'
+                          ? 'WEB PUSH'
                           : d.channel === 'android-apk'
-                            ? 'APK'
-                            : 'SYNC'}
+                            ? 'ANDROID 24x7'
+                            : 'WS'}
                       </span>
                     )}
                   </span>
@@ -392,38 +366,27 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             )}
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              {!isBackgroundConnected ? (
+              {needsOsPermission && (
                 <button
                   type="button"
-                  disabled={busyPush}
-                  onClick={() => void handleEnable()}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-rose-600 dark:hover:bg-rose-700"
+                  disabled={requestingPerm}
+                  onClick={() => void handlePermissionFix()}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
                 >
-                  <BellRing className="h-3.5 w-3.5" />
-                  <span>{busyPush ? 'Connecting...' : 'Enable Background Push'}</span>
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>{requestingPerm ? 'Opening...' : 'Allow Background Permission'}</span>
                 </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={testingPush}
-                    onClick={() => void handleTest()}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-rose-600 dark:hover:bg-rose-700"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>{testingPush ? 'Sending...' : 'Send Test Alert'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyPush}
-                    onClick={() => void handleEnable()}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                    title="Re-register device subscription"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${busyPush ? 'animate-spin' : ''}`} />
-                  </button>
-                </>
               )}
+
+              <button
+                type="button"
+                disabled={testingPush}
+                onClick={() => void handleTest()}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-rose-600 dark:hover:bg-rose-700"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{testingPush ? 'Sending...' : 'Test Instant Alert'}</span>
+              </button>
 
               {isAdmin && (
                 <button
@@ -444,61 +407,13 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             {edgeStatus?.lastCron && (
               <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2 text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 <span className="flex items-center gap-1">
-                  <ShieldCheck className="h-3 w-3 text-emerald-500" />
-                  Scheduled Cron ({edgeStatus.lastCron.status})
+                  <Cloud className="h-3 w-3 text-sky-500" />
+                  Cloudflare Cron ({edgeStatus.lastCron.status})
                 </span>
                 <span>{formatRelativeTime(edgeStatus.lastCron.ranAt)}</span>
               </div>
             )}
           </div>
-
-          {/* Expandable Preferences */}
-          {prefsOpen && (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Alert Categories
-                </span>
-                <span className="text-[10px] text-slate-400">Synced to Cloudflare</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {(
-                  [
-                    { key: 'chat', label: 'Team Chat', icon: <MessageSquare className="h-3.5 w-3.5" /> },
-                    { key: 'devices', label: 'Device Edits', icon: <Cpu className="h-3.5 w-3.5" /> },
-                    { key: 'payments', label: 'Payments', icon: <CreditCard className="h-3.5 w-3.5" /> },
-                    { key: 'expiry', label: 'SIM Expiry', icon: <BellRing className="h-3.5 w-3.5" /> },
-                    { key: 'broadcasts', label: 'Broadcasts', icon: <Megaphone className="h-3.5 w-3.5" /> },
-                    { key: 'sound', label: 'Chime & Vibe', icon: <Volume2 className="h-3.5 w-3.5" /> },
-                  ] as const
-                ).map((item) => {
-                  const enabled = Boolean(prefs[item.key]);
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => void onUpdatePrefs({ [item.key]: !enabled })}
-                      className={`flex items-center justify-between rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
-                        enabled
-                          ? 'border-emerald-200 bg-white text-slate-800 dark:border-emerald-900 dark:bg-slate-900 dark:text-slate-100'
-                          : 'border-slate-200 bg-slate-100/80 text-slate-400 dark:border-slate-800 dark:bg-slate-900/40'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5 truncate">
-                        {item.icon}
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${
-                          enabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
-                        }`}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
           {/* Admin Quick Team Broadcast Composer */}
           {isAdmin && broadcastOpen && (
@@ -508,7 +423,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-rose-700 dark:text-rose-300">
-                  Send Team Push Broadcast
+                  Send Team Broadcast Alert
                 </span>
                 <button
                   type="button"
@@ -531,7 +446,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                 required
                 value={bBody}
                 onChange={(e) => setBBody(e.target.value)}
-                placeholder="Message to push to background phones & browsers..."
+                placeholder="Message to push to all connected staff devices..."
                 className="w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
               <div className="flex items-center gap-2">
@@ -540,7 +455,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                   onChange={(e) => setBTarget(e.target.value)}
                   className="flex-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 >
-                  <option value="">All Subscribed Staff</option>
+                  <option value="">All Staff Devices</option>
                   {teamUsers
                     .filter((u) => u.active && u.email)
                     .map((u) => (
@@ -661,7 +576,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                 All caught up!
               </p>
               <p className="mt-0.5 max-w-[230px] text-[11px] text-slate-400">
-                Incoming Team Chat messages, SIM activations, and scheduled alerts appear here.
+                Incoming Team Chat messages, SIM activations, and scheduled alerts appear here instantly.
               </p>
             </div>
           ) : (

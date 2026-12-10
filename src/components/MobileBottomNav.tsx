@@ -12,7 +12,6 @@ import {
   Activity,
   Users,
   FileSpreadsheet,
-  Bell,
   Sun,
   Moon,
   LogOut,
@@ -28,8 +27,6 @@ interface MobileBottomNavProps {
   isLimitedWorker: boolean;
   darkMode: boolean;
   onToggleDarkMode: () => void;
-  pushEnabled: boolean;
-  onEnablePush: () => void;
   onSignOut: () => void;
   userName: string;
   userRole: string;
@@ -44,8 +41,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   isLimitedWorker,
   darkMode,
   onToggleDarkMode,
-  pushEnabled,
-  onEnablePush,
   onSignOut,
   userName,
   userRole,
@@ -139,29 +134,14 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 })}
             </div>
 
-            <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => {
-                  onEnablePush();
-                }}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-2 py-2.5 text-[11px] font-semibold ${
-                  pushEnabled
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300'
-                    : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                }`}
-              >
-                <Bell className="h-3.5 w-3.5" />
-                <span>{pushEnabled ? 'Alerts On' : 'Enable Alerts'}</span>
-              </button>
-
+            <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
               <button
                 type="button"
                 onClick={onToggleDarkMode}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
-                {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-                <span>{darkMode ? 'Light' : 'Dark'}</span>
+                {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                <span>{darkMode ? 'Light Theme' : 'Dark Theme'}</span>
               </button>
 
               <button
@@ -170,9 +150,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                   setMoreOpen(false);
                   onSignOut();
                 }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-2 py-2.5 text-[11px] font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
               >
-                <LogOut className="h-3.5 w-3.5" />
+                <LogOut className="h-4 w-4" />
                 <span>Logout</span>
               </button>
             </div>

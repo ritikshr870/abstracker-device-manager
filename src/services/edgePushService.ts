@@ -15,6 +15,8 @@ interface AbsEdgePushPlugin {
   saveConfig(opts: { edgeUrl: string; deviceToken: string; lastSeenMs: number }): Promise<{ ok: boolean }>;
   clearConfig(): Promise<{ ok: boolean }>;
   triggerSyncNow(): Promise<{ ok: boolean }>;
+  requestBackgroundPermissions(opts?: { force?: boolean }): Promise<{ batteryUnrestricted: boolean }>;
+  getBackgroundStatus(): Promise<{ batteryUnrestricted: boolean }>;
 }
 
 const AbsEdgePush = registerPlugin<AbsEdgePushPlugin>('AbsEdgePush');
@@ -406,6 +408,117 @@ export async function unsubscribeBrowserFromCloudflarePush(): Promise<void> {
 export async function triggerNativeBackgroundSyncNow(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   await AbsEdgePush.triggerSyncNow().catch(() => {});
+}
+
+export async function requestAndroidBackgroundPermissions(force = false): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return true;
+  try {
+    const res = await AbsEdgePush.requestBackgroundPermissions({ force });
+    return Boolean(res?.batteryUnrestricted);
+  } catch {
+    return false;
+  }
+}
+
+export async function getAndroidBatteryUnrestricted(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return true;
+  try {
+    const res = await AbsEdgePush.getBackgroundStatus();
+    return Boolean(res?.batteryUnrestricted);
+  } catch {
+    return true;
+  }
+}
+
+export function connectEdgeRealtimeSocket(
+  onAlert: (alert: EdgeFeedItem) => void,
+  onConnectionChange?: (connected: boolean) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  let ws: WebSocket | null = null;
+  let pingTimer: number | null = null;
+  let reconnectTimer: number | null = null;
+  let closed = false;
+  let attempt = 0;
+
+  const cleanupTimers = () => {
+    if (pingTimer) {
+      window.clearInterval(pingTimer);
+      pingTimer = null;
+    }
+    if (reconnectTimer) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const connect = async () => {
+    if (closed) return;
+    const apkTok = Capacitor.isNativePlatform() ? localStorage.getItem(APK_TOKEN_KEY) : null;
+    const token = apkTok || (await auth.currentUser?.getIdToken().catch(() => null));
+    if (!token || closed) return;
+
+    const base = getPushApiBase() || window.location.origin;
+    const wsBase = base.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://');
+    const wsUrl = `${wsBase}/api/push/ws?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(getOrCreateClientId())}`;
+
+    try {
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        attempt = 0;
+        onConnectionChange?.(true);
+        cleanupTimers();
+        pingTimer = window.setInterval(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send('ping');
+          }
+        }, 25000);
+      };
+      ws.onmessage = (ev) => {
+        if (ev.data === 'pong') return;
+        try {
+          const parsed = JSON.parse(String(ev.data)) as { type?: string; alert?: EdgeFeedItem };
+          if (parsed.type === 'alert' && parsed.alert) {
+            onAlert(parsed.alert);
+          }
+        } catch {
+          // Ignore non-JSON frames
+        }
+      };
+      ws.onerror = () => {
+        onConnectionChange?.(false);
+      };
+      ws.onclose = () => {
+        onConnectionChange?.(false);
+        cleanupTimers();
+        if (!closed) {
+          attempt = Math.min(attempt + 1, 5);
+          const delay = Math.min(20000, Math.pow(2, attempt) * 1000);
+          reconnectTimer = window.setTimeout(() => {
+            void connect();
+          }, delay);
+        }
+      };
+    } catch {
+      onConnectionChange?.(false);
+    }
+  };
+
+  void connect();
+
+  return () => {
+    closed = true;
+    cleanupTimers();
+    onConnectionChange?.(false);
+    if (ws) {
+      try {
+        ws.close(1000, 'signout');
+      } catch {
+        // Ignore close error
+      }
+      ws = null;
+    }
+  };
 }
 
 export async function fetchEdgePushStatus(): Promise<EdgePushStatus | null> {

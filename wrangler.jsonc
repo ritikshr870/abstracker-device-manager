@@ -21,6 +21,20 @@
       "id": "be2b3327dbc74dbeb169d111946b5639"
     }
   ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "NOTIF_HUB",
+        "class_name": "NotificationHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["NotificationHub"]
+    }
+  ],
   "triggers": {
     "crons": ["0 */6 * * *"]
   },

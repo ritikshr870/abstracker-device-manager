@@ -1,3 +1,4 @@
+import { DurableObject } from 'cloudflare:workers';
 import {
   type PushSubscriptionRecord,
   type VapidKeyBundle,
@@ -298,6 +299,98 @@ function summarizeDeviceLabel(ua: string, hint?: string): string {
   return 'Web Device';
 }
 
+interface WsAttachment {
+  email: string;
+  role: string;
+  clientId: string;
+  connectedAt: number;
+}
+
+export class NotificationHub extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (url.pathname === '/stats' && request.method === 'GET') {
+      return Response.json({ connections: this.ctx.getWebSockets().length });
+    }
+
+    if (url.pathname === '/broadcast' && request.method === 'POST') {
+      const alert = (await request.json()) as FeedItem & { includeSelf?: boolean };
+      const sockets = this.ctx.getWebSockets();
+      const packet = JSON.stringify({ type: 'alert', alert });
+      let sent = 0;
+
+      for (const ws of sockets) {
+        if (ws.readyState !== WebSocket.OPEN) continue;
+        const att = ws.deserializeAttachment() as WsAttachment | null;
+        if (!att) continue;
+        if (alert.targetEmail) {
+          if (att.email !== alert.targetEmail.toLowerCase()) continue;
+        } else if (!alert.includeSelf && alert.category !== 'broadcast' && att.email === alert.actorEmail.toLowerCase()) {
+          continue;
+        }
+        try {
+          ws.send(packet);
+          sent += 1;
+        } catch {
+          // Ignore closed socket during broadcast
+        }
+      }
+      return Response.json({ ok: true, sent, totalSockets: sockets.length });
+    }
+
+    if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      const email = (url.searchParams.get('email') || '').toLowerCase();
+      const role = url.searchParams.get('role') || 'employee';
+      const clientId = url.searchParams.get('clientId') || 'client';
+      if (!email) {
+        return new Response('Missing verified email', { status: 401 });
+      }
+
+      const pair = new WebSocketPair();
+      const client = pair[0];
+      const server = pair[1];
+
+      this.ctx.acceptWebSocket(server);
+      const attachment: WsAttachment = {
+        email,
+        role,
+        clientId,
+        connectedAt: Date.now(),
+      };
+      server.serializeAttachment(attachment);
+      server.send(JSON.stringify({ type: 'connected', email, ts: Date.now() }));
+
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    return new Response('Not found', { status: 404 });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message === 'string' && message === 'ping') {
+      ws.send('pong');
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    try {
+      if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) {
+        ws.close(code, reason);
+      } else {
+        ws.close();
+      }
+    } catch {
+      // Already closed
+    }
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -312,17 +405,66 @@ export default {
     try {
       // 1. Public Health Check
       if (request.method === 'GET' && url.pathname === '/api/push/health') {
-        const [subs, lastCron] = await Promise.all([
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
+        const [subs, lastCron, hubStats] = await Promise.all([
           getSubsIndex(env),
           env.PUSH_KV.get<Record<string, unknown>>(KV_CRON_LAST_RUN, 'json'),
+          hub.fetch(new Request('https://hub/stats')).then((r) => r.json() as Promise<{ connections: number }>).catch(() => ({ connections: 0 })),
         ]);
         return jsonResponse(request, {
           ok: true,
           worker: 'abstracker-device-manager',
           subscriptionCount: subs.length,
+          wsConnections: hubStats.connections || 0,
           lastCron,
           timestamp: new Date().toISOString(),
         });
+      }
+
+      // 1b. Zero-Latency Hibernating WebSocket Hub Upgrade (Android Service & Web Tabs)
+      if (request.method === 'GET' && url.pathname === '/api/push/ws') {
+        if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+          return jsonResponse(request, { error: 'Expected WebSocket upgrade' }, 426);
+        }
+        const tokenParam = (url.searchParams.get('token') || '').trim();
+        const authHdr = request.headers.get('Authorization') || '';
+        const rawTok = tokenParam || (authHdr.startsWith('Device ') ? authHdr.slice(7).trim() : authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : '');
+        if (!rawTok) {
+          return jsonResponse(request, { error: 'Auth token required' }, 401);
+        }
+
+        let wsEmail = '';
+        let wsRole = 'employee';
+        if (rawTok.startsWith('apk_')) {
+          const rec = await env.PUSH_KV.get<ApkDeviceTokenRecord>(`apk_tok:${rawTok}`, 'json');
+          if (rec?.email) {
+            wsEmail = rec.email.toLowerCase();
+            wsRole = rec.role || 'employee';
+          }
+        } else {
+          const fbReq = new Request(request.url, {
+            headers: { Authorization: `Bearer ${rawTok}` },
+          });
+          const fbUser = await verifyFirebaseAuth(fbReq, env);
+          if (fbUser?.email) {
+            wsEmail = fbUser.email;
+            wsRole = ROOT_ADMINS.has(fbUser.email) ? 'admin' : 'employee';
+          }
+        }
+
+        if (!wsEmail) {
+          return jsonResponse(request, { error: 'Invalid WebSocket auth token' }, 401);
+        }
+
+        const clientId = url.searchParams.get('clientId') || 'client';
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
+        const hubUrl = new URL('https://hub/ws');
+        hubUrl.searchParams.set('email', wsEmail);
+        hubUrl.searchParams.set('role', wsRole);
+        hubUrl.searchParams.set('clientId', clientId);
+
+        const forwardReq = new Request(hubUrl.toString(), request);
+        return hub.fetch(forwardReq);
       }
 
       // 2. Public VAPID Public Key
@@ -644,9 +786,22 @@ export default {
           },
         };
 
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
         ctx.waitUntil(
           Promise.all([
             appendFeedItem(env, feedItem),
+            hub
+              .fetch(
+                new Request('https://hub/broadcast', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    ...feedItem,
+                    includeSelf: Boolean(body.includeSelf),
+                  }),
+                })
+              )
+              .catch(() => {}),
             fanoutWebPush(env, eligible, payload),
           ])
         );
@@ -684,7 +839,7 @@ export default {
         };
 
         const result = await fanoutWebPush(env, mine, testPayload);
-        await appendFeedItem(env, {
+        const testFeed: FeedItem = {
           id: testPayload.tag,
           category: 'broadcast',
           title: testPayload.title,
@@ -696,7 +851,20 @@ export default {
           roomId: 'general',
           createdAt: new Date().toISOString(),
           deliveredCount: result.delivered,
-        });
+        };
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
+        await Promise.all([
+          appendFeedItem(env, testFeed),
+          hub
+            .fetch(
+              new Request('https://hub/broadcast', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...testFeed, includeSelf: true }),
+              })
+            )
+            .catch(() => {}),
+        ]);
 
         return jsonResponse(request, {
           ok: true,
@@ -793,7 +961,7 @@ export default {
 
         const out = await fanoutWebPush(env, eligible, payload);
         await env.PUSH_KV.put(KV_CRON_LAST_ALERT, String(nowMs));
-        await appendFeedItem(env, {
+        const cronFeed: FeedItem = {
           id: payload.tag,
           category: 'expiry',
           title: payload.title,
@@ -803,7 +971,20 @@ export default {
           view: 'devices',
           createdAt: new Date(nowMs).toISOString(),
           deliveredCount: out.delivered,
-        });
+        };
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
+        await Promise.all([
+          appendFeedItem(env, cronFeed),
+          hub
+            .fetch(
+              new Request('https://hub/broadcast', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...cronFeed, includeSelf: true }),
+              })
+            )
+            .catch(() => {}),
+        ]);
         await env.PUSH_KV.put(
           KV_CRON_LAST_RUN,
           JSON.stringify({

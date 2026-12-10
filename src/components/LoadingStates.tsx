@@ -8,7 +8,7 @@ export const WorkspaceSplashLoader: React.FC<{ label?: string }> = ({
       <div className="animate-orbit-pulse absolute -inset-4 rounded-[32px] bg-gradient-to-tr from-rose-500/20 via-sky-500/15 to-amber-500/20 blur-lg" />
       <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl border border-slate-200/90 bg-white p-2.5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
         <img
-          src="/abstracker-logo.svg"
+          src="/abstracker-logo.png"
           alt="ABSTracker"
           className="h-full w-full rounded-2xl object-contain"
         />

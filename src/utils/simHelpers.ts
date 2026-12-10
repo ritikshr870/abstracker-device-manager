@@ -26,8 +26,8 @@ export function cleanDigitField(val: unknown): string {
 }
 
 /** Parse DD-MM-YYYY string into UTC timestamp (ms), or null if invalid/empty. */
-export function parseDDMMYYYYToUtc(value: string): number | null {
-  const trimmed = value.trim();
+export function parseDDMMYYYYToUtc(value: string = ''): number | null {
+  const trimmed = String(value || '').trim();
   if (!trimmed) return null;
   const match = trimmed.match(/^(\d{2})-(\d{2})-(\d{4})$/);
   if (!match) return null;
@@ -48,15 +48,15 @@ export function parseDDMMYYYYToUtc(value: string): number | null {
 }
 
 /** Convert DD-MM-YYYY -> YYYY-MM-DD for HTML date inputs. */
-export function ddmmyyyyToIso(value: string): string {
-  const match = value.trim().match(/^(\d{2})-(\d{2})-(\d{4})$/);
+export function ddmmyyyyToIso(value: string = ''): string {
+  const match = String(value || '').trim().match(/^(\d{2})-(\d{2})-(\d{4})$/);
   if (!match) return '';
   return `${match[3]}-${match[2]}-${match[1]}`;
 }
 
 /** Convert YYYY-MM-DD -> DD-MM-YYYY. */
-export function isoToDdmmyyyy(iso: string): string {
-  const match = iso.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+export function isoToDdmmyyyy(iso: string = ''): string {
+  const match = String(iso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return '';
   return `${match[3]}-${match[2]}-${match[1]}`;
 }
@@ -165,7 +165,7 @@ export function isRecordAssigned(r: SimRecord): boolean {
 }
 
 export function isRecordActive(r: SimRecord): boolean {
-  return r.simStatus.trim().toLowerCase() === 'active';
+  return String(r.simStatus || '').trim().toLowerCase() === 'active';
 }
 
 export function matchesExpiryWindow(record: SimRecord, window: ExpiryFilter): boolean {

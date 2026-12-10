@@ -16,6 +16,7 @@ import {
   FileSpreadsheet,
   Activity,
   Users,
+  UserCheck,
   LogOut,
   Database,
   BookOpen,
@@ -29,6 +30,7 @@ import {
   bulkUpdateDeviceRecords,
   checkDevicesEmpty,
   createDeviceRecord,
+  deleteDealerAndClearDevices,
   deleteDeviceRecord,
   getBundledInitialRecords,
   importDeviceRecords,
@@ -64,6 +66,7 @@ import {
 } from './utils/simHelpers';
 import { KpiCards } from './components/KpiCards';
 import { SimTable } from './components/SimTable';
+import { CustomersView } from './components/CustomersView';
 import { DealersView } from './components/DealersView';
 import { LedgerView } from './components/LedgerView';
 import { DailyReportView } from './components/DailyReportView';
@@ -90,7 +93,8 @@ const INITIAL_FILTERS: FilterState = {
 };
 
 const VIEW_TITLES: Record<ActiveView, string> = {
-  devices: 'Devices & Customers',
+  devices: 'Devices & Fleet',
+  customers: 'Customers & Users',
   dealers: 'Dealers Directory',
   ledger: 'Dealer Ledger & Accounts',
   analytics: 'Active & Analytics',
@@ -117,6 +121,8 @@ export function App() {
   const [activeView, setActiveView] = React.useState<ActiveView>('devices');
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [selectedLedgerDealer, setSelectedLedgerDealer] = React.useState('');
+  const [customerDealerFilter, setCustomerDealerFilter] = React.useState('');
+  const [presetDealerForNew, setPresetDealerForNew] = React.useState('');
 
   const [filters, setFilters] = React.useState<FilterState>(INITIAL_FILTERS);
   const [sortField, setSortField] = React.useState<SortField>('customerName');
@@ -217,12 +223,16 @@ export function App() {
       () => {}
     );
 
-    const unsubLedger = subscribeLedgerEntries(
-      (list) => setLedgerEntries(list),
-      () => {}
-    );
+    const isLimited = portalUser.role === 'employee' || portalUser.role === 'viewer';
+    const unsubLedger = !isLimited
+      ? subscribeLedgerEntries(
+          (list) => setLedgerEntries(list),
+          () => {}
+        )
+      : undefined;
 
     const unsubLogs = subscribeActivityLogs(
+      portalUser,
       (logs) => setActivityLogs(logs),
       () => {}
     );
@@ -258,7 +268,7 @@ export function App() {
     return () => {
       unsubDevices();
       unsubDealers();
-      unsubLedger();
+      if (unsubLedger) unsubLedger();
       unsubLogs();
       if (unsubUsers) unsubUsers();
     };
@@ -275,6 +285,8 @@ export function App() {
   };
 
   const isAdmin = portalUser?.role === 'admin';
+  const isSupervisor = portalUser?.role === 'admin' || portalUser?.role === 'supervisor';
+  const isLimitedWorker = portalUser?.role === 'employee' || portalUser?.role === 'viewer';
   const canEdit = portalUser ? portalUser.role !== 'viewer' : false;
 
   const uniqueDealers = React.useMemo(() => {
@@ -395,6 +407,29 @@ export function App() {
   const handleOpenDealerLedger = (dealerName: string) => {
     setSelectedLedgerDealer(dealerName);
     setActiveView('ledger');
+  };
+
+  const handleOpenDealerCustomers = (dealerName: string) => {
+    setCustomerDealerFilter(dealerName);
+    setActiveView('customers');
+  };
+
+  const handleDeleteDealerRequest = (dealer: { id?: string; name: string; count: number }) => {
+    if (!portalUser || !isAdmin) return;
+    const matching = records.filter(
+      (r) => (r.dealerName || '').toLowerCase() === dealer.name.toLowerCase()
+    );
+    setConfirmDelete({
+      title: 'Delete Dealer',
+      message: `Delete dealer "${dealer.name}"${matching.length > 0 ? ` and clear dealer assignment from ${matching.length} device(s)` : ''}?`,
+      onConfirm: async () => {
+        await deleteDealerAndClearDevices(dealer.name, matching, portalUser, dealer.id);
+        if (selectedLedgerDealer.toLowerCase() === dealer.name.toLowerCase()) {
+          setSelectedLedgerDealer('');
+        }
+        showToast(`Deleted dealer ${dealer.name}`);
+      },
+    });
   };
 
   const handleSaveDealer = async (
@@ -589,29 +624,42 @@ export function App() {
 
   const navGroups: {
     group: string;
-    items: { id: ActiveView; label: string; icon: React.ReactNode; badge?: number; adminOnly?: boolean }[];
+    items: {
+      id: ActiveView;
+      label: string;
+      icon: React.ReactNode;
+      badge?: number;
+      adminOnly?: boolean;
+      hiddenForLimited?: boolean;
+    }[];
   }[] = [
     {
       group: 'Workspace',
       items: [
         { id: 'devices', label: 'Devices', icon: <Cpu className="h-4 w-4" />, badge: records.length },
+        { id: 'customers', label: 'Customers & Users', icon: <UserCheck className="h-4 w-4" /> },
         { id: 'dealers', label: 'Dealers', icon: <Store className="h-4 w-4" />, badge: uniqueDealers.length },
-        { id: 'ledger', label: 'Ledger & Accounts', icon: <BookOpen className="h-4 w-4" /> },
-        { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'ledger', label: 'Ledger & Accounts', icon: <BookOpen className="h-4 w-4" />, hiddenForLimited: true },
+        { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="h-4 w-4" />, hiddenForLimited: true },
       ],
     },
     {
       group: 'Reports & Audit',
       items: [
-        { id: 'reports', label: 'Daily Reports', icon: <FileBarChart2 className="h-4 w-4" /> },
-        { id: 'logs', label: 'Activity Logs', icon: <Activity className="h-4 w-4" />, badge: activityLogs.length },
+        { id: 'reports', label: 'Daily Reports', icon: <FileBarChart2 className="h-4 w-4" />, hiddenForLimited: true },
+        {
+          id: 'logs',
+          label: isLimitedWorker ? 'My Activity Logs' : 'Activity Logs',
+          icon: <Activity className="h-4 w-4" />,
+          badge: activityLogs.length,
+        },
       ],
     },
     {
       group: 'System',
       items: [
         { id: 'users', label: 'Team & Users', icon: <Users className="h-4 w-4" />, badge: teamUsers.length, adminOnly: true },
-        { id: 'import-export', label: 'Import / Export', icon: <FileSpreadsheet className="h-4 w-4" /> },
+        { id: 'import-export', label: 'Import / Export', icon: <FileSpreadsheet className="h-4 w-4" />, hiddenForLimited: true },
       ],
     },
   ];
@@ -619,6 +667,7 @@ export function App() {
   const selectView = (viewId: ActiveView) => {
     setActiveView(viewId);
     if (viewId === 'ledger') setSelectedLedgerDealer('');
+    if (viewId === 'customers') setCustomerDealerFilter('');
     setMobileMenuOpen(false);
   };
 
@@ -659,7 +708,9 @@ export function App() {
         {/* Navigation Links */}
         <nav className="space-y-5 px-3 py-4">
           {navGroups.map((grp) => {
-            const visibleItems = grp.items.filter((i) => !i.adminOnly || isAdmin);
+            const visibleItems = grp.items.filter(
+              (i) => (!i.adminOnly || isAdmin) && (!i.hiddenForLimited || !isLimitedWorker)
+            );
             if (visibleItems.length === 0) return null;
             return (
               <div key={grp.group}>
@@ -787,33 +838,38 @@ export function App() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => selectView('reports')}
-              className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                activeView === 'reports'
-                  ? 'border-sky-500 bg-sky-50 text-sky-700 dark:border-sky-600 dark:bg-sky-950/50 dark:text-sky-300'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-              }`}
-            >
-              <FileBarChart2 className="h-3.5 w-3.5 text-sky-500" />
-              <span>Daily Report</span>
-            </button>
+            {!isLimitedWorker && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => selectView('reports')}
+                  className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                    activeView === 'reports'
+                      ? 'border-sky-500 bg-sky-50 text-sky-700 dark:border-sky-600 dark:bg-sky-950/50 dark:text-sky-300'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  }`}
+                >
+                  <FileBarChart2 className="h-3.5 w-3.5 text-sky-500" />
+                  <span>Daily Report</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => exportRecordsToExcel(filteredRecords, 'abstracker-devices.xlsx')}
-              className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => exportRecordsToExcel(filteredRecords, 'abstracker-devices.xlsx')}
+                  className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export</span>
+                </button>
+              </>
+            )}
 
             {canEdit && (
               <button
                 type="button"
                 onClick={() => {
                   setEditingRecord(null);
+                  setPresetDealerForNew('');
                   setFormOpen(true);
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600 dark:hover:bg-rose-700"
@@ -850,8 +906,13 @@ export function App() {
             </div>
           )}
 
-          {(activeView === 'devices' || activeView === 'analytics') && (
-            <KpiCards records={records} activePreset={activeKpiPreset} onQuickFilter={handleQuickFilter} />
+          {(activeView === 'devices' || (activeView === 'analytics' && !isLimitedWorker)) && (
+            <KpiCards
+              records={records}
+              activePreset={activeKpiPreset}
+              hideFinancials={isLimitedWorker}
+              onQuickFilter={handleQuickFilter}
+            />
           )}
 
           {loading ? (
@@ -905,17 +966,19 @@ export function App() {
                     <option value="__NONE__">Unassigned</option>
                   </select>
 
-                  <select
-                    value={filters.paymentStatus}
-                    onChange={(e) => updateFilter('paymentStatus', e.target.value)}
-                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                  >
-                    <option value="">All Payments</option>
-                    <option value="Due">Due</option>
-                    <option value="Paid">Paid</option>
-                    <option value="Partial">Partial</option>
-                    <option value="__NONE__">Unset</option>
-                  </select>
+                  {!isLimitedWorker && (
+                    <select
+                      value={filters.paymentStatus}
+                      onChange={(e) => updateFilter('paymentStatus', e.target.value)}
+                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      <option value="">All Payments</option>
+                      <option value="Due">Due</option>
+                      <option value="Paid">Paid</option>
+                      <option value="Partial">Partial</option>
+                      <option value="__NONE__">Unset</option>
+                    </select>
+                  )}
 
                   <select
                     value={filters.esim}
@@ -983,13 +1046,15 @@ export function App() {
                     <div className="flex flex-wrap items-center gap-2">
                       {canEdit && (
                         <>
-                          <button
-                            type="button"
-                            onClick={handleBulkMarkPaid}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Mark Paid
-                          </button>
+                          {!isLimitedWorker && (
+                            <button
+                              type="button"
+                              onClick={handleBulkMarkPaid}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" /> Mark Paid
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setBulkOpen(true)}
@@ -999,13 +1064,15 @@ export function App() {
                           </button>
                         </>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => exportRecordsToExcel(selectedRecordsList, 'abstracker-selected.xlsx')}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
-                      >
-                        <Download className="h-3.5 w-3.5" /> Export
-                      </button>
+                      {!isLimitedWorker && (
+                        <button
+                          type="button"
+                          onClick={() => exportRecordsToExcel(selectedRecordsList, 'abstracker-selected.xlsx')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          <Download className="h-3.5 w-3.5" /> Export
+                        </button>
+                      )}
                       {isAdmin && (
                         <button
                           type="button"
@@ -1045,6 +1112,7 @@ export function App() {
                 onView={(r) => setDrawerRecordId(r.id)}
                 onEdit={(r) => {
                   setEditingRecord(r);
+                  setPresetDealerForNew('');
                   setFormOpen(true);
                 }}
                 onDelete={handleDeleteRequest}
@@ -1058,32 +1126,59 @@ export function App() {
                 }}
                 canEdit={canEdit}
                 canDelete={Boolean(isAdmin)}
+                hideFinancials={isLimitedWorker}
               />
             </div>
+          ) : activeView === 'customers' ? (
+            <CustomersView
+              records={records}
+              dealerFilter={customerDealerFilter}
+              onDealerFilterChange={setCustomerDealerFilter}
+              dealerSuggestions={uniqueDealers}
+              canEdit={canEdit}
+              canDelete={Boolean(isAdmin)}
+              hideFinancials={isLimitedWorker}
+              onAddCustomer={(presetDealer) => {
+                setEditingRecord(null);
+                setPresetDealerForNew(presetDealer || '');
+                setFormOpen(true);
+              }}
+              onView={(r) => setDrawerRecordId(r.id)}
+              onEdit={(r) => {
+                setEditingRecord(r);
+                setPresetDealerForNew('');
+                setFormOpen(true);
+              }}
+              onDelete={handleDeleteRequest}
+            />
           ) : activeView === 'dealers' ? (
             <DealersView
               records={records}
               dealers={dealers}
               ledgerEntries={ledgerEntries}
-              canEdit={canEdit}
+              canManageDealers={Boolean(isSupervisor)}
+              canDeleteDealers={Boolean(isAdmin)}
+              hideFinancials={isLimitedWorker}
               onOpenDealerDevices={handleFilterByDealer}
+              onOpenDealerCustomers={handleOpenDealerCustomers}
               onOpenDealerLedger={handleOpenDealerLedger}
               onEditDealer={(d) => {
                 setDealerModalState(d);
                 setDealerModalOpen(true);
               }}
+              onDeleteDealer={handleDeleteDealerRequest}
               onAddDealer={() => {
                 setDealerModalState({ name: '', rate1Year: 0, rate2Year: 0 });
                 setDealerModalOpen(true);
               }}
             />
-          ) : activeView === 'ledger' ? (
+          ) : activeView === 'ledger' && !isLimitedWorker ? (
             <LedgerView
               records={records}
               dealers={dealers}
               ledgerEntries={ledgerEntries}
               currentUser={portalUser}
-              canEdit={canEdit}
+              canEdit={Boolean(isSupervisor)}
               isAdmin={Boolean(isAdmin)}
               selectedDealerName={selectedLedgerDealer}
               onSelectDealerName={setSelectedLedgerDealer}
@@ -1091,10 +1186,11 @@ export function App() {
                 setDealerModalState(d);
                 setDealerModalOpen(true);
               }}
-              onSaveBulkPricing={canEdit ? handleSaveBulkPricing : undefined}
+              onDeleteDealer={isAdmin ? handleDeleteDealerRequest : undefined}
+              onSaveBulkPricing={isSupervisor ? handleSaveBulkPricing : undefined}
               onToast={showToast}
             />
-          ) : activeView === 'analytics' ? (
+          ) : activeView === 'analytics' && !isLimitedWorker ? (
             <AnalyticsPanel
               records={records}
               onFilterByDealer={handleFilterByDealer}
@@ -1119,7 +1215,7 @@ export function App() {
                 setPage(1);
               }}
             />
-          ) : activeView === 'reports' ? (
+          ) : activeView === 'reports' && !isLimitedWorker ? (
             <DailyReportView
               records={records}
               dealers={dealers}
@@ -1131,11 +1227,13 @@ export function App() {
             <ActivityLogsView
               logs={activityLogs}
               records={records}
+              isLimitedWorker={isLimitedWorker}
+              currentUserEmail={portalUser.email}
               onInspectImei={handleInspectImeiFromLog}
             />
           ) : activeView === 'users' && isAdmin ? (
             <TeamUsersView users={teamUsers} currentUser={portalUser} onToast={showToast} />
-          ) : (
+          ) : activeView === 'import-export' && !isLimitedWorker ? (
             <ImportExportView
               allRecords={records}
               filteredRecords={filteredRecords}
@@ -1143,6 +1241,28 @@ export function App() {
               isAdmin={Boolean(isAdmin)}
               onImport={handleImport}
               onResetSeed={handleResetSeed}
+            />
+          ) : (
+            <CustomersView
+              records={records}
+              dealerFilter={customerDealerFilter}
+              onDealerFilterChange={setCustomerDealerFilter}
+              dealerSuggestions={uniqueDealers}
+              canEdit={canEdit}
+              canDelete={Boolean(isAdmin)}
+              hideFinancials={isLimitedWorker}
+              onAddCustomer={(presetDealer) => {
+                setEditingRecord(null);
+                setPresetDealerForNew(presetDealer || '');
+                setFormOpen(true);
+              }}
+              onView={(r) => setDrawerRecordId(r.id)}
+              onEdit={(r) => {
+                setEditingRecord(r);
+                setPresetDealerForNew('');
+                setFormOpen(true);
+              }}
+              onDelete={handleDeleteRequest}
             />
           )}
         </main>
@@ -1154,10 +1274,12 @@ export function App() {
         deviceLogs={drawerLogs}
         canEdit={canEdit}
         canDelete={Boolean(isAdmin)}
+        hideFinancials={isLimitedWorker}
         onClose={() => setDrawerRecordId(null)}
         onEdit={(r) => {
           setDrawerRecordId(null);
           setEditingRecord(r);
+          setPresetDealerForNew('');
           setFormOpen(true);
         }}
         onDelete={handleDeleteRequest}
@@ -1170,13 +1292,16 @@ export function App() {
           <SimFormModal
             isOpen={formOpen}
             editingRecord={editingRecord}
+            presetDealerName={presetDealerForNew}
             dealerSuggestions={uniqueDealers}
             dealers={dealers}
             teamUsers={teamUsers}
             currentUser={portalUser}
+            hideFinancials={isLimitedWorker}
             onClose={() => {
               setFormOpen(false);
               setEditingRecord(null);
+              setPresetDealerForNew('');
             }}
             onSubmit={handleSaveRecord}
           />
@@ -1185,19 +1310,22 @@ export function App() {
             isOpen={bulkOpen}
             selectedCount={selectedIds.size}
             dealerSuggestions={uniqueDealers}
+            hideFinancials={isLimitedWorker}
             onClose={() => setBulkOpen(false)}
             onApply={handleBulkApply}
           />
 
-          <DealerModal
-            isOpen={dealerModalOpen}
-            initialDealer={dealerModalState}
-            onClose={() => {
-              setDealerModalOpen(false);
-              setDealerModalState(null);
-            }}
-            onSave={handleSaveDealer}
-          />
+          {isSupervisor && (
+            <DealerModal
+              isOpen={dealerModalOpen}
+              initialDealer={dealerModalState}
+              onClose={() => {
+                setDealerModalOpen(false);
+                setDealerModalState(null);
+              }}
+              onSave={handleSaveDealer}
+            />
+          )}
         </>
       )}
 

@@ -13,10 +13,12 @@ import {
 interface SimFormModalProps {
   isOpen: boolean;
   editingRecord: SimRecord | null;
+  presetDealerName?: string;
   dealerSuggestions: string[];
   dealers: DealerProfile[];
   teamUsers: PortalUser[];
   currentUser: PortalUser;
+  hideFinancials?: boolean;
   onClose: () => void;
   onSubmit: (payload: Partial<SimRecord>, editingId?: string) => Promise<void>;
 }
@@ -50,10 +52,12 @@ const EMPTY_FORM: Partial<SimRecord> = {
 export const SimFormModal: React.FC<SimFormModalProps> = ({
   isOpen,
   editingRecord,
+  presetDealerName = '',
   dealerSuggestions,
   dealers,
   teamUsers,
   currentUser,
+  hideFinancials = false,
   onClose,
   onSubmit,
 }) => {
@@ -63,8 +67,8 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
 
   const dealerProfileMap = React.useMemo(() => {
     const m = new Map<string, DealerProfile>();
-    for (const d of dealers) {
-      if (d.name) m.set(d.name.toLowerCase(), d);
+    for (const d of dealers || []) {
+      if (d?.name) m.set(d.name.toLowerCase(), d);
     }
     return m;
   }, [dealers]);
@@ -77,19 +81,39 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
         ? dealerProfileMap.get(editingRecord.dealerName.toLowerCase())
         : undefined;
       setForm({
+        ...EMPTY_FORM,
         ...editingRecord,
         dealerPhone: editingRecord.dealerPhone || prof?.phone || '',
         assignedUserEmail: editingRecord.assignedUserEmail || currentUser.email,
         assignedUserName: editingRecord.assignedUserName || currentUser.name,
       });
     } else {
+      const prof = presetDealerName
+        ? dealerProfileMap.get(presetDealerName.toLowerCase())
+        : undefined;
       setForm({
         ...EMPTY_FORM,
+        dealerName: presetDealerName || '',
+        dealerPhone: prof?.phone || '',
         assignedUserEmail: currentUser.email,
         assignedUserName: currentUser.name,
       });
     }
-  }, [isOpen, editingRecord, dealerProfileMap, currentUser]);
+  }, [isOpen, editingRecord, presetDealerName, dealerProfileMap, currentUser]);
+
+  const staffOptions = React.useMemo(() => {
+    const list = new Map<string, string>();
+    if (currentUser?.email) {
+      list.set(currentUser.email, currentUser.name || currentUser.email);
+    }
+    for (const u of teamUsers || []) {
+      if (u?.email) list.set(u.email, u.name || u.email);
+    }
+    if (form.assignedUserEmail && !list.has(form.assignedUserEmail)) {
+      list.set(form.assignedUserEmail, form.assignedUserName || form.assignedUserEmail);
+    }
+    return Array.from(list.entries()).map(([email, name]) => ({ email, name }));
+  }, [currentUser, teamUsers, form.assignedUserEmail, form.assignedUserName]);
 
   if (!isOpen) return null;
 
@@ -160,18 +184,6 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
 
   const imeiDigits = (form.imei || '').trim();
   const imeiOk = /^\d{15}$/.test(imeiDigits) && isValidImeiLuhn(imeiDigits);
-
-  const staffOptions = React.useMemo(() => {
-    const list = new Map<string, string>();
-    list.set(currentUser.email, currentUser.name);
-    for (const u of teamUsers) {
-      if (u.email) list.set(u.email, u.name);
-    }
-    if (form.assignedUserEmail && !list.has(form.assignedUserEmail)) {
-      list.set(form.assignedUserEmail, form.assignedUserName || form.assignedUserEmail);
-    }
-    return Array.from(list.entries()).map(([email, name]) => ({ email, name }));
-  }, [currentUser, teamUsers, form.assignedUserEmail, form.assignedUserName]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" onClick={onClose}>
@@ -336,35 +348,39 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                 </select>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Device Rate (₹)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={form.deviceAmount || ''}
-                  onChange={(e) => setField('deviceAmount', e.target.value)}
-                  placeholder="Auto from dealer rate"
-                  className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
-              </div>
+              {!hideFinancials && (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Device Rate (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={form.deviceAmount || ''}
+                      onChange={(e) => setField('deviceAmount', e.target.value)}
+                      placeholder="Auto from dealer rate"
+                      className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    />
+                  </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Payment Status
-                </label>
-                <select
-                  value={form.paymentStatus || ''}
-                  onChange={(e) => setField('paymentStatus', e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  <option value="">Not Set</option>
-                  <option value="Due">Due</option>
-                  <option value="Paid">Paid</option>
-                  <option value="Partial">Partial</option>
-                </select>
-              </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Payment Status
+                    </label>
+                    <select
+                      value={form.paymentStatus || ''}
+                      onChange={(e) => setField('paymentStatus', e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    >
+                      <option value="">Not Set</option>
+                      <option value="Due">Due</option>
+                      <option value="Paid">Paid</option>
+                      <option value="Partial">Partial</option>
+                    </select>
+                  </div>
+                </>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 <div>

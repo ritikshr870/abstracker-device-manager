@@ -18,6 +18,8 @@ import type { ActivityAction, ActivityLog, SimRecord } from '../types/sim';
 interface ActivityLogsViewProps {
   logs: ActivityLog[];
   records: SimRecord[];
+  isLimitedWorker?: boolean;
+  currentUserEmail?: string;
   onInspectImei: (imei: string) => void;
 }
 
@@ -102,6 +104,11 @@ const ACTION_BADGES: Record<ActivityAction, { label: string; style: string; icon
     style: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-300',
     icon: <Store className="h-3 w-3" />,
   },
+  DEALER_DELETED: {
+    label: 'Dealer Deleted',
+    style: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300',
+    icon: <Trash2 className="h-3 w-3" />,
+  },
   LEDGER_ADDED: {
     label: 'Ledger Entry',
     style: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300',
@@ -117,19 +124,27 @@ const ACTION_BADGES: Record<ActivityAction, { label: string; style: string; icon
 export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
   logs,
   records,
+  isLimitedWorker = false,
+  currentUserEmail = '',
   onInspectImei,
 }) => {
   const [search, setSearch] = React.useState('');
   const [actorFilter, setActorFilter] = React.useState('');
   const [categoryFilter, setCategoryFilter] = React.useState('all');
 
+  const scopedLogs = React.useMemo(() => {
+    if (!isLimitedWorker) return logs;
+    const target = currentUserEmail.trim().toLowerCase();
+    return logs.filter((l) => (l.actorEmail || '').toLowerCase() === target);
+  }, [logs, isLimitedWorker, currentUserEmail]);
+
   const actors = React.useMemo(() => {
     const map = new Map<string, string>();
-    for (const l of logs) {
+    for (const l of scopedLogs) {
       if (l.actorEmail) map.set(l.actorEmail, l.actorName || l.actorEmail);
     }
     return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
-  }, [logs]);
+  }, [scopedLogs]);
 
   const stats = React.useMemo(() => {
     let activations = 0;
@@ -137,7 +152,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
     let edits = 0;
     const perUser = new Map<string, number>();
 
-    for (const l of logs) {
+    for (const l of scopedLogs) {
       if (l.action === 'DEVICE_ACTIVATED') activations++;
       if (l.action === 'PAYMENT_MARKED_PAID') payments++;
       if (l.action === 'DEVICE_CREATED' || l.action === 'DEVICE_UPDATED' || l.action === 'BULK_UPDATE') {
@@ -149,19 +164,19 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
     }
     const topActor = Array.from(perUser.entries()).sort((a, b) => b[1] - a[1])[0];
     return {
-      total: logs.length,
+      total: scopedLogs.length,
       activations,
       payments,
       edits,
       topActorEmail: topActor?.[0] || '—',
       topActorCount: topActor?.[1] || 0,
     };
-  }, [logs]);
+  }, [scopedLogs]);
 
   const filteredLogs = React.useMemo(() => {
     const q = search.trim().toLowerCase();
-    return logs.filter((l) => {
-      if (actorFilter && l.actorEmail !== actorFilter) return false;
+    return scopedLogs.filter((l) => {
+      if (!isLimitedWorker && actorFilter && l.actorEmail !== actorFilter) return false;
       if (categoryFilter === 'activations' && l.action !== 'DEVICE_ACTIVATED') return false;
       if (categoryFilter === 'inactivations' && l.action !== 'DEVICE_INACTIVATED') return false;
       if (categoryFilter === 'payments' && l.action !== 'PAYMENT_MARKED_PAID' && l.action !== 'LEDGER_ADDED') return false;
@@ -183,7 +198,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
       }
       return true;
     });
-  }, [logs, search, actorFilter, categoryFilter]);
+  }, [scopedLogs, isLimitedWorker, search, actorFilter, categoryFilter]);
 
   const activeImeiSet = React.useMemo(
     () => new Set(records.map((r) => r.imei).filter(Boolean)),
@@ -193,10 +208,14 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Audit KPIs */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div
+        className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
+          isLimitedWorker ? 'lg:grid-cols-2' : 'lg:grid-cols-4'
+        }`}
+      >
         <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Recorded Audit Events</span>
+            <span>{isLimitedWorker ? 'My Audit Events' : 'Recorded Audit Events'}</span>
             <Activity className="h-4 w-4 text-slate-500" />
           </div>
           <div className="font-mono-num mt-2 text-2xl font-bold text-slate-900 dark:text-white">
@@ -213,46 +232,50 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
           className="rounded-2xl border border-slate-200/90 bg-white p-4 text-left shadow-2xs hover:border-emerald-300 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Device Activations</span>
+            <span>{isLimitedWorker ? 'My Device Activations' : 'Device Activations'}</span>
             <Radio className="h-4 w-4 text-emerald-500" />
           </div>
           <div className="font-mono-num mt-2 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
             {stats.activations}
           </div>
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            Click to filter activated devices by user
+            Click to filter activated devices
           </p>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setCategoryFilter(categoryFilter === 'payments' ? 'all' : 'payments')}
-          className="rounded-2xl border border-slate-200/90 bg-white p-4 text-left shadow-2xs hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
-        >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Payment Confirmations</span>
-            <Wallet className="h-4 w-4 text-sky-500" />
-          </div>
-          <div className="font-mono-num mt-2 text-2xl font-bold text-slate-900 dark:text-white">
-            {stats.payments}
-          </div>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            Marked Paid actions tracked by user
-          </p>
-        </button>
+        {!isLimitedWorker && (
+          <>
+            <button
+              type="button"
+              onClick={() => setCategoryFilter(categoryFilter === 'payments' ? 'all' : 'payments')}
+              className="rounded-2xl border border-slate-200/90 bg-white p-4 text-left shadow-2xs hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+                <span>Payment Confirmations</span>
+                <Wallet className="h-4 w-4 text-sky-500" />
+              </div>
+              <div className="font-mono-num mt-2 text-2xl font-bold text-slate-900 dark:text-white">
+                {stats.payments}
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                Marked Paid actions tracked by user
+              </p>
+            </button>
 
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Most Active Operator</span>
-            <UserCheck className="h-4 w-4 text-rose-500" />
-          </div>
-          <div className="mt-2 truncate text-sm font-bold text-slate-900 dark:text-white" title={stats.topActorEmail}>
-            {stats.topActorEmail}
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-            {stats.topActorCount} logged actions · {stats.edits} edits/imports
-          </p>
-        </div>
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+                <span>Most Active Operator</span>
+                <UserCheck className="h-4 w-4 text-rose-500" />
+              </div>
+              <div className="mt-2 truncate text-sm font-bold text-slate-900 dark:text-white" title={stats.topActorEmail}>
+                {stats.topActorEmail}
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                {stats.topActorCount} logged actions · {stats.edits} edits/imports
+              </p>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Filters */}
@@ -263,7 +286,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search user email, IMEI, vehicle number, customer, or change detail..."
+            placeholder="Search IMEI, vehicle number, customer, or change detail..."
             className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-9 text-sm outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
           />
           {search && (
@@ -277,18 +300,20 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
           )}
         </div>
 
-        <select
-          value={actorFilter}
-          onChange={(e) => setActorFilter(e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-        >
-          <option value="">All Team Users</option>
-          {actors.map(([email, label]) => (
-            <option key={email} value={email}>
-              {label} ({email})
-            </option>
-          ))}
-        </select>
+        {!isLimitedWorker && (
+          <select
+            value={actorFilter}
+            onChange={(e) => setActorFilter(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <option value="">All Team Users</option>
+            {actors.map(([email, label]) => (
+              <option key={email} value={email}>
+                {label} ({email})
+              </option>
+            ))}
+          </select>
+        )}
 
         <select
           value={categoryFilter}
@@ -298,9 +323,9 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
           <option value="all">All Event Types</option>
           <option value="activations">Device Activations Only</option>
           <option value="inactivations">Device Deactivations Only</option>
-          <option value="payments">Payment Updates Only</option>
-          <option value="edits">Device Adds, Edits &amp; Imports</option>
-          <option value="team">User Logins &amp; Team Changes</option>
+          {!isLimitedWorker && <option value="payments">Payment Updates Only</option>}
+          <option value="edits">Device Adds &amp; Edits</option>
+          {!isLimitedWorker && <option value="team">User Logins &amp; Team Changes</option>}
         </select>
       </div>
 

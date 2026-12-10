@@ -6,10 +6,16 @@ import { isRecordActive, isRecordAssigned } from '../utils/simHelpers';
 interface KpiCardsProps {
   records: SimRecord[];
   activePreset?: string;
+  hideFinancials?: boolean;
   onQuickFilter: (preset: 'all' | 'active' | 'inactive' | 'assigned' | 'due') => void;
 }
 
-export const KpiCards: React.FC<KpiCardsProps> = ({ records, activePreset, onQuickFilter }) => {
+export const KpiCards: React.FC<KpiCardsProps> = ({
+  records,
+  activePreset,
+  hideFinancials = false,
+  onQuickFilter,
+}) => {
   const total = records.length;
   const activeCount = records.filter(isRecordActive).length;
   const inactiveCount = total - activeCount;
@@ -18,7 +24,7 @@ export const KpiCards: React.FC<KpiCardsProps> = ({ records, activePreset, onQui
   const assignedCount = records.filter(isRecordAssigned).length;
   const vehicleCount = records.filter((r) => Boolean(r.vehicleNumber)).length;
   const dealerCount = new Set(records.map((r) => r.dealerName).filter(Boolean)).size;
-  const dueCount = records.filter((r) => r.paymentStatus.toLowerCase() === 'due').length;
+  const dueCount = records.filter((r) => String(r.paymentStatus || '').toLowerCase() === 'due').length;
 
   const cardHighlight = (preset: string) =>
     activePreset === preset
@@ -26,7 +32,11 @@ export const KpiCards: React.FC<KpiCardsProps> = ({ records, activePreset, onQui
       : 'border-slate-200/90 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700';
 
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+    <div
+      className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
+        hideFinancials ? 'lg:grid-cols-4' : 'lg:grid-cols-5'
+      }`}
+    >
       <button
         type="button"
         onClick={() => onQuickFilter('all')}
@@ -121,27 +131,29 @@ export const KpiCards: React.FC<KpiCardsProps> = ({ records, activePreset, onQui
         </p>
       </button>
 
-      <button
-        type="button"
-        onClick={() => onQuickFilter('due')}
-        className={`flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-2xs dark:bg-slate-900 ${cardHighlight('due')}`}
-      >
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Payment Due</span>
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
-            <Wallet className="h-3.5 w-3.5" />
-          </span>
-        </div>
-        <div className="mt-2.5 flex items-baseline gap-2">
-          <span className="font-mono-num text-2xl font-bold tracking-tight text-rose-600 dark:text-rose-400">
-            {dueCount.toLocaleString()}
-          </span>
-          <span className="text-xs text-slate-500 dark:text-slate-400">accounts due</span>
-        </div>
-        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-          Click to review due accounts
-        </p>
-      </button>
+      {!hideFinancials && (
+        <button
+          type="button"
+          onClick={() => onQuickFilter('due')}
+          className={`flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-2xs dark:bg-slate-900 ${cardHighlight('due')}`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Payment Due</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
+              <Wallet className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-2">
+            <span className="font-mono-num text-2xl font-bold tracking-tight text-rose-600 dark:text-rose-400">
+              {dueCount.toLocaleString()}
+            </span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">accounts due</span>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            Click to review due accounts
+          </p>
+        </button>
+      )}
     </div>
   );
 };

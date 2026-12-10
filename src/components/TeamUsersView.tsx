@@ -73,6 +73,10 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
   const [busyUid, setBusyUid] = React.useState<string | null>(null);
   const [copiedCreds, setCopiedCreds] = React.useState('');
 
+  // Delete Confirmation State
+  const [confirmRemoveUser, setConfirmRemoveUser] = React.useState<PortalUser | null>(null);
+  const [userSearch, setUserSearch] = React.useState('');
+
   // Edit User Profile Modal
   const [editingUser, setEditingUser] = React.useState<PortalUser | null>(null);
   const [editName, setEditName] = React.useState('');
@@ -179,12 +183,26 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
     try {
       await deleteTeamUser(target, currentUser);
       onToast(`Removed ${target.email}`);
+      setConfirmRemoveUser(null);
     } catch (err) {
       onToast(formatAuthError(err), 'err');
     } finally {
       setBusyUid(null);
     }
   };
+
+  const mergedUsers = React.useMemo(() => {
+    const map = new Map<string, PortalUser>();
+    if (currentUser?.uid) map.set(currentUser.uid, currentUser);
+    for (const u of users) {
+      map.set(u.uid, u);
+    }
+    const q = userSearch.trim().toLowerCase();
+    return Array.from(map.values()).filter((u) => {
+      if (!q) return true;
+      return `${u.name} ${u.email} ${u.phone || ''} ${u.department || ''} ${u.role}`.toLowerCase().includes(q);
+    });
+  }, [users, currentUser, userSearch]);
 
   const copyText = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -387,8 +405,17 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
 
         {/* Users Directory */}
         <div className="rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900 lg:col-span-8">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Team Directory</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              Team Directory ({mergedUsers.length})
+            </h2>
+            <input
+              type="text"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="Search user name, email, role..."
+              className="w-56 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            />
           </div>
 
           <div className="table-scroll-area overflow-x-auto">
@@ -403,7 +430,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {users.map((u) => {
+                {mergedUsers.map((u) => {
                   const isRoot = isRootAdminEmail(u.email);
                   const isSelf = u.uid === currentUser.uid;
                   const busy = busyUid === u.uid;
@@ -514,7 +541,7 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => void handleDelete(u)}
+                                onClick={() => setConfirmRemoveUser(u)}
                                 title="Delete user"
                                 className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50"
                               >
@@ -627,6 +654,41 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete User Confirmation */}
+      {confirmRemoveUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onClick={() => setConfirmRemoveUser(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Delete User</h3>
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
+              Remove portal access for <strong>{confirmRemoveUser.name}</strong> ({confirmRemoveUser.email})?
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmRemoveUser(null)}
+                className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyUid === confirmRemoveUser.uid}
+                onClick={() => void handleDelete(confirmRemoveUser)}
+                className="rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {busyUid === confirmRemoveUser.uid ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
           </div>
         </div>
       )}

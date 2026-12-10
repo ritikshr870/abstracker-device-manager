@@ -37,7 +37,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
       if (!r.dealerName) continue;
       const cur = map.get(r.dealerName) || { total: 0, due: 0 };
       cur.total++;
-      if (r.paymentStatus.toLowerCase() === 'due') cur.due++;
+      if (String(r.paymentStatus || '').toLowerCase() === 'due') cur.due++;
       map.set(r.dealerName, cur);
     }
     return Array.from(map.entries())
@@ -77,11 +77,11 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
     let assigned = 0;
 
     for (const r of records) {
-      if (r.billNetwork.toUpperCase() === 'A+B') ab++;
-      if (r.billNetwork.toUpperCase() === 'V+B') vb++;
+      if (String(r.billNetwork || '').toUpperCase() === 'A+B') ab++;
+      if (String(r.billNetwork || '').toUpperCase() === 'V+B') vb++;
       if (r.billTenure === '1') bill1++;
       if (r.billTenure === '2') bill2++;
-      const p = r.paymentStatus.toLowerCase();
+      const p = String(r.paymentStatus || '').toLowerCase();
       if (p === 'due') due++;
       else if (p === 'paid' || p === 'clear') paid++;
       if (isRecordAssigned(r)) assigned++;

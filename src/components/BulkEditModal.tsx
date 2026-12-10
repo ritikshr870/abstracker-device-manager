@@ -6,6 +6,7 @@ interface BulkEditModalProps {
   isOpen: boolean;
   selectedCount: number;
   dealerSuggestions: string[];
+  hideFinancials?: boolean;
   onClose: () => void;
   onApply: (patch: Partial<SimRecord>) => Promise<void>;
 }
@@ -14,6 +15,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
   isOpen,
   selectedCount,
   dealerSuggestions,
+  hideFinancials = false,
   onClose,
   onApply,
 }) => {
@@ -100,22 +102,24 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Payment Status</label>
-              <select
-                value={paymentStatus}
-                onChange={(e) => setPaymentStatus(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                <option value="">No change</option>
-                <option value="Paid">Paid</option>
-                <option value="Due">Due</option>
-                <option value="Partial">Partial</option>
-                <option value="__CLEAR__">Clear status</option>
-              </select>
-            </div>
+            {!hideFinancials && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Payment Status</label>
+                <select
+                  value={paymentStatus}
+                  onChange={(e) => setPaymentStatus(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                >
+                  <option value="">No change</option>
+                  <option value="Paid">Paid</option>
+                  <option value="Due">Due</option>
+                  <option value="Partial">Partial</option>
+                  <option value="__CLEAR__">Clear status</option>
+                </select>
+              </div>
+            )}
 
-            <div>
+            <div className={hideFinancials ? 'col-span-2' : ''}>
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">SIM Status</label>
               <select
                 value={simStatus}

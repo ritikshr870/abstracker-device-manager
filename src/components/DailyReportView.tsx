@@ -127,13 +127,13 @@ export const DailyReportView: React.FC<DailyReportViewProps> = ({
     const rows: DailyReportRowExport[] = [];
 
     for (const r of records) {
-      if (selectedDealer === '__NONE__' && r.dealerName !== '') continue;
-      if (selectedDealer && selectedDealer !== '__NONE__' && r.dealerName.toLowerCase() !== selectedDealer.toLowerCase()) {
+      if (selectedDealer === '__NONE__' && (r.dealerName || '') !== '') continue;
+      if (selectedDealer && selectedDealer !== '__NONE__' && String(r.dealerName || '').toLowerCase() !== selectedDealer.toLowerCase()) {
         continue;
       }
 
-      if (scope === 'active' && r.simStatus.toLowerCase() !== 'active') continue;
-      if (scope === 'due' && r.paymentStatus.toLowerCase() !== 'due') continue;
+      if (scope === 'active' && String(r.simStatus || '').toLowerCase() !== 'active') continue;
+      if (scope === 'due' && String(r.paymentStatus || '').toLowerCase() !== 'due') continue;
 
       const deviceLogs = [
         ...(logsByDeviceKey.get(r.id) || []),
@@ -215,7 +215,7 @@ export const DailyReportView: React.FC<DailyReportViewProps> = ({
     }
 
     const totalBilled = rows.reduce((sum, item) => sum + item.rateAmount, 0);
-    const activeCount = matchedRecords.filter((r) => r.simStatus.toLowerCase() === 'active').length;
+    const activeCount = matchedRecords.filter((r) => String(r.simStatus || '').toLowerCase() === 'active').length;
 
     const matchedLedgerPayments = ledgerEntries.filter((entry) => {
       if (entry.type !== 'PAYMENT_RECEIVED') return false;

@@ -8,9 +8,11 @@ import {
   CheckCircle2,
   Plus,
   Pencil,
+  Trash2,
   BookOpen,
   Phone,
   MapPin,
+  Users,
 } from 'lucide-react';
 import type { DealerLedgerEntry, DealerProfile, SimRecord } from '../types/sim';
 import { computeDealerAccountStats, formatINR } from '../utils/simHelpers';
@@ -19,8 +21,11 @@ interface DealersViewProps {
   records: SimRecord[];
   dealers: DealerProfile[];
   ledgerEntries: DealerLedgerEntry[];
-  canEdit: boolean;
+  canManageDealers: boolean;
+  canDeleteDealers: boolean;
+  hideFinancials?: boolean;
   onOpenDealerDevices: (dealerName: string) => void;
+  onOpenDealerCustomers: (dealerName: string) => void;
   onOpenDealerLedger: (dealerName: string) => void;
   onEditDealer: (dealer: {
     id?: string;
@@ -32,6 +37,7 @@ interface DealersViewProps {
     openingBalance?: number;
     notes?: string;
   }) => void;
+  onDeleteDealer: (dealer: { id?: string; name: string; count: number }) => void;
   onAddDealer: () => void;
 }
 
@@ -55,10 +61,14 @@ export const DealersView: React.FC<DealersViewProps> = ({
   records,
   dealers,
   ledgerEntries,
-  canEdit,
+  canManageDealers,
+  canDeleteDealers,
+  hideFinancials = false,
   onOpenDealerDevices,
+  onOpenDealerCustomers,
   onOpenDealerLedger,
   onEditDealer,
+  onDeleteDealer,
   onAddDealer,
 }) => {
   const [query, setQuery] = React.useState('');
@@ -88,10 +98,10 @@ export const DealersView: React.FC<DealersViewProps> = ({
         filterKey: name,
         profile,
         total: acct.matchingDevices.length,
-        active: acct.matchingDevices.filter((r) => r.simStatus.toLowerCase() === 'active').length,
+        active: acct.matchingDevices.filter((r) => String(r.simStatus || '').toLowerCase() === 'active').length,
         withVehicle: acct.matchingDevices.filter((r) => Boolean(r.vehicleNumber)).length,
         withCustomer: acct.matchingDevices.filter((r) => Boolean(r.customerName)).length,
-        dueCount: acct.matchingDevices.filter((r) => r.paymentStatus.toLowerCase() === 'due').length,
+        dueCount: acct.matchingDevices.filter((r) => String(r.paymentStatus || '').toLowerCase() === 'due').length,
         bill1: acct.bill1Count,
         bill2: acct.bill2Count,
         rate1: acct.rate1,
@@ -106,10 +116,10 @@ export const DealersView: React.FC<DealersViewProps> = ({
         name: 'Direct / Unassigned',
         filterKey: '__NONE__',
         total: unassigned.length,
-        active: unassigned.filter((r) => r.simStatus.toLowerCase() === 'active').length,
+        active: unassigned.filter((r) => String(r.simStatus || '').toLowerCase() === 'active').length,
         withVehicle: unassigned.filter((r) => Boolean(r.vehicleNumber)).length,
         withCustomer: unassigned.filter((r) => Boolean(r.customerName)).length,
-        dueCount: unassigned.filter((r) => r.paymentStatus.toLowerCase() === 'due').length,
+        dueCount: unassigned.filter((r) => String(r.paymentStatus || '').toLowerCase() === 'due').length,
         bill1: unassigned.filter((r) => r.billTenure === '1').length,
         bill2: unassigned.filter((r) => r.billTenure === '2').length,
         rate1: 0,
@@ -161,7 +171,7 @@ export const DealersView: React.FC<DealersViewProps> = ({
             />
           </div>
 
-          {canEdit && (
+          {canManageDealers && (
             <button
               type="button"
               onClick={onAddDealer}
@@ -207,7 +217,7 @@ export const DealersView: React.FC<DealersViewProps> = ({
                   </span>
                 </div>
 
-                {isRealDealer && (
+                {isRealDealer && !hideFinancials && (
                   <div className="mt-3 flex flex-wrap items-center gap-1.5">
                     <span className="font-mono-num rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                       1Y: {dealer.rate1 > 0 ? formatINR(dealer.rate1) : 'Not set'}
@@ -229,7 +239,11 @@ export const DealersView: React.FC<DealersViewProps> = ({
                   </div>
                 )}
 
-                <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                <div
+                  className={`mt-3.5 grid gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800 ${
+                    hideFinancials ? 'grid-cols-2' : 'grid-cols-3'
+                  }`}
+                >
                   <div>
                     <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
@@ -242,32 +256,34 @@ export const DealersView: React.FC<DealersViewProps> = ({
                   <div>
                     <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
                       <CarFront className="h-3.5 w-3.5 text-indigo-500" />
-                      <span>Vehicles</span>
+                      <span>Customers</span>
                     </div>
                     <div className="font-mono-num mt-0.5 font-semibold text-slate-900 dark:text-white">
-                      {dealer.withVehicle}
+                      {dealer.withCustomer}
                     </div>
                   </div>
-                  <div>
-                    <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
-                      <Wallet className="h-3.5 w-3.5 text-rose-500" />
-                      <span>Due</span>
+                  {!hideFinancials && (
+                    <div>
+                      <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                        <Wallet className="h-3.5 w-3.5 text-rose-500" />
+                        <span>Due</span>
+                      </div>
+                      <div
+                        className={`font-mono-num mt-0.5 font-semibold ${
+                          dealer.dueCount > 0
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-900 dark:text-white'
+                        }`}
+                      >
+                        {dealer.dueCount}
+                      </div>
                     </div>
-                    <div
-                      className={`font-mono-num mt-0.5 font-semibold ${
-                        dealer.dueCount > 0
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-slate-900 dark:text-white'
-                      }`}
-                    >
-                      {dealer.dueCount}
-                    </div>
-                  </div>
+                  )}
                 </div>
               </div>
 
-              <div className="mt-4 flex items-center gap-2">
-                {isRealDealer && canEdit && (
+              <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                {isRealDealer && canManageDealers && (
                   <button
                     type="button"
                     onClick={() =>
@@ -282,18 +298,35 @@ export const DealersView: React.FC<DealersViewProps> = ({
                         notes: dealer.profile?.notes || '',
                       })
                     }
-                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                    title="Edit dealer & 1Y/2Y pricing"
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    title="Edit dealer & pricing"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
                 )}
 
-                {isRealDealer && (
+                {isRealDealer && canDeleteDealers && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onDeleteDealer({
+                        id: dealer.profile?.id,
+                        name: dealer.name,
+                        count: dealer.total,
+                      })
+                    }
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-rose-950/40"
+                    title="Delete dealer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
+                {isRealDealer && !hideFinancials && (
                   <button
                     type="button"
                     onClick={() => onOpenDealerLedger(dealer.name)}
-                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     <BookOpen className="h-3.5 w-3.5 text-sky-500" />
                     <span>Ledger</span>
@@ -302,10 +335,19 @@ export const DealersView: React.FC<DealersViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onOpenDealerDevices(dealer.filterKey)}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700"
+                  onClick={() => onOpenDealerCustomers(dealer.filterKey)}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
-                  <span>Devices ({dealer.total})</span>
+                  <Users className="h-3.5 w-3.5 text-indigo-500" />
+                  <span>Users</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenDealerDevices(dealer.filterKey)}
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700"
+                >
+                  <span>Devices</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>

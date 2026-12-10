@@ -104,6 +104,7 @@ export interface FilterState {
 
 export type ActiveView =
   | 'devices'
+  | 'customers'
   | 'dealers'
   | 'ledger'
   | 'analytics'
@@ -144,6 +145,7 @@ export type ActivityAction =
   | 'USER_UPDATED'
   | 'USER_DELETED'
   | 'DEALER_UPDATED'
+  | 'DEALER_DELETED'
   | 'LEDGER_ADDED'
   | 'LEDGER_DELETED';
 

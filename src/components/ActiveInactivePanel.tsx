@@ -31,7 +31,7 @@ export const ActiveInactivePanel: React.FC<ActiveInactivePanelProps> = ({
 
     for (const r of records) {
       const isAct = isRecordActive(r);
-      const norm = r.simStatus.trim().toLowerCase();
+      const norm = String(r.simStatus || '').trim().toLowerCase();
       if (isAct) {
         active++;
       } else {

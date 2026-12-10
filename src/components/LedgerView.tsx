@@ -51,6 +51,7 @@ interface LedgerViewProps {
     openingBalance?: number;
     notes?: string;
   }) => void;
+  onDeleteDealer?: (dealer: { id?: string; name: string; count: number }) => void;
   onSaveBulkPricing?: (rate1: number, rate2: number, onlyUnpriced: boolean) => Promise<void>;
   onToast: (msg: string, tone?: 'ok' | 'err') => void;
 }
@@ -76,6 +77,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   selectedDealerName,
   onSelectDealerName,
   onEditDealer,
+  onDeleteDealer,
   onSaveBulkPricing,
   onToast,
 }) => {
@@ -537,6 +539,22 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                         >
                           Khata
                         </button>
+                        {isAdmin && onDeleteDealer && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onDeleteDealer({
+                                id: d.profile?.id,
+                                name: d.name,
+                                count: d.matchingDevices.length,
+                              })
+                            }
+                            className="rounded-lg border border-slate-200 p-1 text-slate-400 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-700"
+                            title="Delete dealer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

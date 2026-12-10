@@ -32,6 +32,10 @@ service cloud.firestore {
       return isRootAdmin() || (isActiveUser() && userData().role == 'admin');
     }
 
+    function isSupervisor() {
+      return isAdmin() || (isActiveUser() && userData().role == 'supervisor');
+    }
+
     function isEditor() {
       return isAdmin() || (
         isActiveUser() &&
@@ -67,20 +71,20 @@ service cloud.firestore {
     // Dealer directory, 1Y/2Y pricing rates & contact profiles
     match /dealers/{dealerId} {
       allow read: if isActiveUser();
-      allow create, update: if isEditor();
+      allow create, update: if isSupervisor();
       allow delete: if isAdmin();
     }
 
     // Dealer account ledger (payments received, debits, credits & receipts)
     match /dealerLedger/{entryId} {
-      allow read: if isActiveUser();
-      allow create: if isEditor();
+      allow read: if isSupervisor();
+      allow create: if isSupervisor();
       allow update, delete: if isAdmin();
     }
 
-    // Immutable user activity & device activation audit trail
+    // Immutable user activity & device activation audit trail (employees only read own logs)
     match /activityLogs/{logId} {
-      allow read: if isActiveUser();
+      allow read: if isSupervisor() || (isActiveUser() && resource.data.actorUid == request.auth.uid);
       allow create: if isActiveUser() && request.resource.data.actorUid == request.auth.uid;
       allow update, delete: if false;
     }

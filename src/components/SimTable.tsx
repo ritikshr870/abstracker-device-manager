@@ -34,6 +34,7 @@ interface SimTableProps {
   onPageSizeChange: (size: number) => void;
   canEdit?: boolean;
   canDelete?: boolean;
+  hideFinancials?: boolean;
 }
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250];
@@ -57,6 +58,7 @@ export const SimTable: React.FC<SimTableProps> = ({
   onPageSizeChange,
   canEdit = true,
   canDelete = true,
+  hideFinancials = false,
 }) => {
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
 
@@ -130,9 +132,11 @@ export const SimTable: React.FC<SimTableProps> = ({
               <th className="px-3 py-3">
                 <SortHeader field="billTenure" label="Plan & Validity" />
               </th>
-              <th className="px-3 py-3">
-                <SortHeader field="paymentStatus" label="Payment" />
-              </th>
+              {!hideFinancials && (
+                <th className="px-3 py-3">
+                  <SortHeader field="paymentStatus" label="Payment" />
+                </th>
+              )}
               <th className="px-3 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Actions
               </th>
@@ -142,7 +146,7 @@ export const SimTable: React.FC<SimTableProps> = ({
           <tbody className="divide-y divide-slate-100 text-sm dark:divide-slate-800/80">
             {records.length === 0 ? (
               <tr>
-                <td colSpan={10} className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
+                <td colSpan={hideFinancials ? 9 : 10} className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
                   No devices match your current search or filter criteria.
                 </td>
               </tr>
@@ -309,9 +313,11 @@ export const SimTable: React.FC<SimTableProps> = ({
                       </div>
                     </td>
 
-                    <td className="px-3 py-2.5 whitespace-nowrap">
-                      <PaymentBadge status={r.paymentStatus} />
-                    </td>
+                    {!hideFinancials && (
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <PaymentBadge status={r.paymentStatus} />
+                      </td>
+                    )}
 
                     <td className="px-3 py-2.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                       <div className="inline-flex items-center justify-end gap-1">

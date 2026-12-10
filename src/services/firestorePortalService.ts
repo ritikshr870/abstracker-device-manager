@@ -11,6 +11,7 @@ import {
   query,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -230,10 +231,36 @@ export function subscribeDevices(
   return onSnapshot(
     collection(db, DEVICES_COL),
     (snapshot) => {
-      const list = snapshot.docs.map((d) => ({
-        ...(d.data() as Omit<SimRecord, 'id'>),
-        id: d.id,
-      })) as SimRecord[];
+      const list = snapshot.docs.map((d) => {
+        const raw = d.data() as Partial<SimRecord>;
+        return {
+          ...raw,
+          id: d.id,
+          imei: raw.imei || '',
+          vahanSrNo: raw.vahanSrNo || '',
+          customerName: raw.customerName || '',
+          mobileNumber: raw.mobileNumber || '',
+          customerAddress: raw.customerAddress || '',
+          vehicleType: raw.vehicleType || '',
+          vehicleNumber: raw.vehicleNumber || '',
+          dealerName: raw.dealerName || '',
+          dealerPhone: raw.dealerPhone || '',
+          simNumber: raw.simNumber || '',
+          model: raw.model || '',
+          billNetwork: raw.billNetwork || '',
+          paymentStatus: raw.paymentStatus || '',
+          deviceAmount: raw.deviceAmount || '',
+          esim: raw.esim || '',
+          simStatus: raw.simStatus || 'Provisioned',
+          activation: raw.activation || '',
+          expiry: raw.expiry || '',
+          tenure: raw.tenure || '',
+          billTenure: raw.billTenure || '',
+          notes: raw.notes || '',
+          assignedUserEmail: raw.assignedUserEmail || '',
+          assignedUserName: raw.assignedUserName || '',
+        } as SimRecord;
+      });
       onData(list);
     },
     (error) => {
@@ -572,10 +599,15 @@ export async function importDeviceRecords(
 }
 
 export function subscribeActivityLogs(
+  actor: PortalUser,
   onData: (logs: ActivityLog[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
-  const q = query(collection(db, LOGS_COL), orderBy('createdAt', 'desc'), limit(400));
+  const isLimited = actor.role === 'employee' || actor.role === 'viewer';
+  const q = isLimited
+    ? query(collection(db, LOGS_COL), where('actorUid', '==', actor.uid), limit(250))
+    : query(collection(db, LOGS_COL), orderBy('createdAt', 'desc'), limit(400));
+
   return onSnapshot(
     q,
     (snapshot) => {
@@ -583,6 +615,7 @@ export function subscribeActivityLogs(
         ...(d.data() as Omit<ActivityLog, 'id'>),
         id: d.id,
       }));
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onData(list);
     },
     (error) => {
@@ -804,13 +837,37 @@ export async function saveDealerProfile(
   return { id, ...data } as DealerProfile;
 }
 
-export async function deleteDealerProfile(dealer: DealerProfile, actor: PortalUser): Promise<void> {
-  await deleteDoc(doc(db, DEALERS_COL, dealer.id));
+export async function deleteDealerAndClearDevices(
+  dealerName: string,
+  matchingRecords: SimRecord[],
+  actor: PortalUser,
+  dealerId?: string
+): Promise<void> {
+  const docId = dealerId || makeDealerDocId(dealerName);
+  await deleteDoc(doc(db, DEALERS_COL, docId)).catch(() => {});
+
+  const now = new Date().toISOString();
+  const BATCH_LIMIT = 400;
+  for (let i = 0; i < matchingRecords.length; i += BATCH_LIMIT) {
+    const chunk = matchingRecords.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
+    for (const rec of chunk) {
+      batch.update(doc(db, DEVICES_COL, rec.id), {
+        dealerName: '',
+        dealerPhone: '',
+        updatedAt: now,
+        updatedByEmail: actor.email,
+        updatedByName: actor.name,
+      });
+    }
+    await batch.commit();
+  }
+
   await recordActivityLog(actor, {
-    action: 'DEALER_UPDATED',
-    summary: `Removed dealer profile ${dealer.name}`,
-    targetId: dealer.id,
-    targetDealer: dealer.name,
+    action: 'DEALER_DELETED',
+    summary: `Deleted dealer ${dealerName}${matchingRecords.length ? ` (cleared ${matchingRecords.length} devices)` : ''}`,
+    targetId: docId,
+    targetDealer: dealerName,
   });
 }
 

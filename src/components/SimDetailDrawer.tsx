@@ -9,6 +9,7 @@ interface SimDetailDrawerProps {
   deviceLogs: ActivityLog[];
   canEdit: boolean;
   canDelete: boolean;
+  hideFinancials?: boolean;
   onClose: () => void;
   onEdit: (record: SimRecord) => void;
   onDelete: (record: SimRecord) => void;
@@ -21,6 +22,7 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
   deviceLogs,
   canEdit,
   canDelete,
+  hideFinancials = false,
   onClose,
   onEdit,
   onDelete,
@@ -81,7 +83,7 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <ProviderBadge provider={record.esim} />
               <StatusBadge status={record.simStatus} />
-              <PaymentBadge status={record.paymentStatus} />
+              {!hideFinancials && <PaymentBadge status={record.paymentStatus} />}
             </div>
             <h2 className="mt-2 text-lg font-bold text-slate-900 dark:text-white">
               {record.customerName || record.vehicleNumber || `IMEI ${record.imei}` || 'Device Record'}
@@ -118,7 +120,7 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
                     <Pencil className="h-3 w-3" /> Edit
                   </button>
                 )}
-                {canEdit && record.paymentStatus.toLowerCase() === 'due' && (
+                {!hideFinancials && canEdit && String(record.paymentStatus || '').toLowerCase() === 'due' && (
                   <button
                     type="button"
                     onClick={() => onMarkPaid(record)}
@@ -158,16 +160,20 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
             {record.customerAddress && (
               <CopyRow label="City / Address" value={record.customerAddress} k="addr" />
             )}
-            <CopyRow
-              label="Device Rate"
-              value={record.deviceAmount ? `₹${Number(record.deviceAmount).toLocaleString('en-IN')}` : ''}
-              k="amt"
-              mono
-            />
-            <div className="flex items-center justify-between gap-2 pt-2">
-              <span className="text-xs text-slate-500 dark:text-slate-400">Payment Status</span>
-              <PaymentBadge status={record.paymentStatus} />
-            </div>
+            {!hideFinancials && (
+              <>
+                <CopyRow
+                  label="Device Rate"
+                  value={record.deviceAmount ? `₹${Number(record.deviceAmount).toLocaleString('en-IN')}` : ''}
+                  k="amt"
+                  mono
+                />
+                <div className="flex items-center justify-between gap-2 pt-2">
+                  <span className="text-xs text-slate-500 dark:text-slate-400">Payment Status</span>
+                  <PaymentBadge status={record.paymentStatus} />
+                </div>
+              </>
+            )}
           </section>
 
           {/* Vehicle & Dealer */}

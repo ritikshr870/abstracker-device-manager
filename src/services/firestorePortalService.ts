@@ -128,64 +128,84 @@ export async function recordActivityLog(
   await addDoc(collection(db, LOGS_COL), payload);
 }
 
+export function getBundledInitialRecords(): SimRecord[] {
+  return (initialSnapshot as { records: SimRecord[] }).records;
+}
+
 /**
  * Resolve & authorize the signed-in Firebase user against the `users` directory.
- * Root admins (`abstracker@gmail.com` & `shrdevlopers@gmail.com`) auto-provision on first login.
+ * Root admins (`abstracker@gmail.com` & `shrdevlopers@gmail.com`) auto-provision on first login
+ * and remain allowed to enter even if Firestore Rules have not been published yet.
  */
 export async function resolvePortalUser(fbUser: FirebaseUser): Promise<PortalUser> {
   const email = (fbUser.email || '').trim().toLowerCase();
   const isRoot = isRootAdminEmail(email);
-  const userRef = doc(db, USERS_COL, fbUser.uid);
-  const snap = await getDoc(userRef);
   const now = new Date().toISOString();
+  const defaultName =
+    email === 'abstracker@gmail.com'
+      ? 'ABSTracker Admin'
+      : email === 'shrdevlopers@gmail.com'
+        ? 'SHR Developers Admin'
+        : email.split('@')[0] || 'Portal User';
 
-  if (!snap.exists()) {
-    if (!isRoot) {
-      throw new Error('Your account is not provisioned in ABSTracker Users. Contact an Administrator.');
-    }
-    const defaultName = email === 'abstracker@gmail.com' ? 'ABSTracker Admin' : 'SHR Developers Admin';
-    const profile: PortalUser = {
-      uid: fbUser.uid,
-      email,
-      name: fbUser.displayName || defaultName,
-      role: 'admin',
-      department: 'Management',
-      active: true,
-      createdAt: now,
-      createdByEmail: 'system',
-      lastLoginAt: now,
-    };
-    await setDoc(userRef, stripUndefined({ ...profile }));
-    return profile;
-  }
-
-  const data = snap.data() as Partial<PortalUser>;
-  if (!isRoot && data.active === false) {
-    throw new Error('Your ABSTracker portal access has been disabled by an Admin.');
-  }
-
-  const resolved: PortalUser = {
+  const fallbackAdminProfile: PortalUser = {
     uid: fbUser.uid,
-    email: data.email || email,
-    name: data.name || email.split('@')[0] || 'Portal User',
-    phone: data.phone || '',
-    role: isRoot ? 'admin' : ((data.role as UserRole) || 'employee'),
-    department: data.department || '',
-    active: isRoot ? true : Boolean(data.active),
-    createdAt: data.createdAt || now,
-    createdByEmail: data.createdByEmail || '',
+    email,
+    name: fbUser.displayName || defaultName,
+    role: 'admin',
+    department: 'Management',
+    active: true,
+    createdAt: now,
+    createdByEmail: 'system',
     lastLoginAt: now,
   };
 
-  await updateDoc(
-    userRef,
-    stripUndefined({
-      lastLoginAt: now,
-      ...(isRoot ? { role: 'admin', active: true } : {}),
-    })
-  );
+  try {
+    const userRef = doc(db, USERS_COL, fbUser.uid);
+    const snap = await getDoc(userRef);
 
-  return resolved;
+    if (!snap.exists()) {
+      if (!isRoot) {
+        throw new Error('Your account is not provisioned in ABSTracker Users. Contact an Administrator.');
+      }
+      await setDoc(userRef, stripUndefined({ ...fallbackAdminProfile }));
+      return fallbackAdminProfile;
+    }
+
+    const data = snap.data() as Partial<PortalUser>;
+    if (!isRoot && data.active === false) {
+      throw new Error('Your ABSTracker portal access has been disabled by an Admin.');
+    }
+
+    const resolved: PortalUser = {
+      uid: fbUser.uid,
+      email: data.email || email,
+      name: data.name || defaultName,
+      phone: data.phone || '',
+      role: isRoot ? 'admin' : ((data.role as UserRole) || 'employee'),
+      department: data.department || '',
+      active: isRoot ? true : Boolean(data.active),
+      createdAt: data.createdAt || now,
+      createdByEmail: data.createdByEmail || '',
+      lastLoginAt: now,
+    };
+
+    await updateDoc(
+      userRef,
+      stripUndefined({
+        lastLoginAt: now,
+        ...(isRoot ? { role: 'admin', active: true } : {}),
+      })
+    );
+
+    return resolved;
+  } catch (err) {
+    if (isRoot) {
+      // Do not lock out root admins when Firestore rules or database are still being configured
+      return fallbackAdminProfile;
+    }
+    throw err;
+  }
 }
 
 export function subscribeDevices(

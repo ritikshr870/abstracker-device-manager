@@ -1,60 +1,24 @@
 import React from 'react';
 import {
-  Mail,
-  Lock,
   Eye,
   EyeOff,
-  ArrowRight,
-  ShieldCheck,
+  Check,
   AlertCircle,
   CheckCircle2,
   Loader2,
-  Sun,
-  Moon,
-  Cpu,
-  Users,
-  Activity,
-  Database,
-  KeyRound,
   ArrowLeft,
+  Menu,
 } from 'lucide-react';
 import { sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
 import { auth, formatAuthError } from '../lib/firebase';
 
 interface AuthScreenProps {
-  darkMode: boolean;
-  onToggleDarkMode: () => void;
+  darkMode?: boolean;
+  onToggleDarkMode?: () => void;
   externalError?: string;
 }
 
-const HIGHLIGHTS = [
-  {
-    icon: Database,
-    title: 'Cloud Firestore Sync',
-    desc: 'Live synchronized records across every team desk and browser.',
-  },
-  {
-    icon: Cpu,
-    title: 'Active & Inactive Fleet Control',
-    desc: 'Instant status toggles, carrier distribution, and expiry watchlists.',
-  },
-  {
-    icon: Activity,
-    title: 'Complete User Audit Logs',
-    desc: 'Every activation, edit, payment update, and login stamped per user.',
-  },
-  {
-    icon: Users,
-    title: 'Admin-Managed Team Access',
-    desc: 'Admins create employee accounts and assign role permissions.',
-  },
-];
-
-export const AuthScreen: React.FC<AuthScreenProps> = ({
-  darkMode,
-  onToggleDarkMode,
-  externalError,
-}) => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
   const [mode, setMode] = React.useState<'login' | 'reset'>('login');
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
@@ -67,6 +31,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   React.useEffect(() => {
     if (externalError) setError(externalError);
   }, [externalError]);
+
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,158 +74,89 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F6F8] text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <div className="grid min-h-screen lg:grid-cols-12">
-        {/* Left Architectural Showcase Panel */}
-        <aside className="relative flex flex-col justify-between overflow-hidden bg-[#090D16] px-6 py-8 text-white sm:px-10 lg:col-span-5 lg:py-12">
+    <div
+      className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-slate-950 bg-cover bg-center p-4 sm:p-8"
+      style={{ backgroundImage: "url('/auth-bg.jpg')" }}
+    >
+      {/* Framed Split Glass Window Matching Reference Design */}
+      <div className="relative z-10 grid w-full max-w-[920px] overflow-hidden rounded-[28px] border-2 border-white/80 shadow-[0_28px_75px_rgba(0,0,0,0.45)] md:min-h-[540px] md:grid-cols-12">
+        {/* Left Clean White Panel */}
+        <div className="flex flex-col justify-between bg-white px-7 py-8 text-slate-900 sm:px-10 sm:py-10 md:col-span-6">
+          {/* Mobile scenic strip */}
           <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -right-24 h-80 w-80 rounded-full"
-            style={{ background: 'radial-gradient(circle, rgba(225,29,72,0.20) 0%, transparent 70%)' }}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 -left-24 h-80 w-80 rounded-full"
-            style={{ background: 'radial-gradient(circle, rgba(16,185,129,0.12) 0%, transparent 70%)' }}
+            className="-mx-7 -mt-8 mb-6 h-24 bg-cover bg-center md:hidden"
+            style={{ backgroundImage: "url('/auth-bg.jpg')" }}
           />
 
-          <div className="relative z-10">
-            <div className="inline-flex items-center gap-3.5 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <img
-                src="/abstracker-logo.jpg"
-                alt="ABSTracker Logo"
-                className="h-11 w-11 rounded-xl bg-white object-contain p-1"
-              />
-              <div>
-                <h1 className="text-lg font-bold tracking-tight text-white">ABSTracker Portal</h1>
-                <p className="text-xs text-slate-400">Device, Customer &amp; Dealer Operations</p>
-              </div>
-            </div>
-
-            <div className="mt-10 max-w-md">
-              <div className="inline-flex items-center gap-2 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-[11px] font-semibold text-rose-300">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>Private Team &amp; Admin Workspace</span>
-              </div>
-              <h2 className="mt-4 text-2xl font-bold leading-snug tracking-tight text-white sm:text-3xl">
-                Control Devices, Customers &amp; Field Teams in One Place
-              </h2>
-              <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                Sign in with your administrator or staff credentials to manage devices, activate
-                SIMs, review customer payments, and monitor full user activity logs.
-              </p>
-            </div>
-
-            <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
-              {HIGHLIGHTS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <div
-                    key={item.title}
-                    className="flex items-start gap-3.5 rounded-xl border border-white/10 bg-white/[0.03] p-3.5"
-                  >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-500/15 text-rose-400">
-                      <Icon className="h-4 w-4" />
-                    </span>
-                    <div>
-                      <div className="text-xs font-semibold text-white">{item.title}</div>
-                      <div className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
-                        {item.desc}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="relative z-10 mt-8 flex items-center justify-between border-t border-white/10 pt-5 text-xs text-slate-400">
-            <span className="inline-flex items-center gap-2">
-              <Lock className="h-3.5 w-3.5 text-emerald-400" />
-              Protected by Firebase Auth &amp; Firestore Security Rules
+          {/* Brand Header */}
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/abstracker-logo.jpg"
+              alt="ABSTracker Logo"
+              className="h-8 w-8 rounded-lg border border-slate-200 object-contain p-0.5"
+            />
+            <span className="text-xs font-bold tracking-tight text-slate-800">
+              ABSTracker Portal
             </span>
           </div>
-        </aside>
 
-        {/* Right Sign-In Card */}
-        <main className="relative flex flex-col items-center justify-center px-4 py-10 sm:px-8 lg:col-span-7">
-          <button
-            type="button"
-            onClick={onToggleDarkMode}
-            title="Toggle Dark Mode"
-            className="absolute top-5 right-5 rounded-xl border border-slate-200 bg-white p-2.5 text-slate-600 shadow-2xs hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
-          >
-            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-
-          <div className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm sm:p-8 dark:border-slate-800 dark:bg-slate-900">
+          {/* Center Form Block */}
+          <div className="mx-auto my-auto w-full max-w-[310px] py-6">
             {mode === 'login' ? (
               <>
-                <div className="flex items-center justify-between">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900 text-white dark:bg-rose-600">
-                    <ShieldCheck className="h-5 w-5" />
-                  </div>
-                  <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                    Authorized Login Only
-                  </span>
-                </div>
-
-                <h2 className="mt-5 text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-                  Sign In to ABSTracker
-                </h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Enter your admin or employee email and password to open the management portal.
-                </p>
+                <h1
+                  className="select-none text-center text-[64px] leading-[1.02] sm:text-[74px]"
+                  style={{
+                    fontFamily: "'Yellowtail', cursive",
+                    backgroundImage:
+                      'linear-gradient(120deg, #0ea5e9 0%, #38bdf8 34%, #f97316 74%, #ea580c 100%)',
+                    WebkitBackgroundClip: 'text',
+                    color: 'transparent',
+                    paddingRight: '8px',
+                  }}
+                >
+                  Welcome
+                </h1>
 
                 {error && (
-                  <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>{error}</span>
                   </div>
                 )}
 
-                <form onSubmit={handleLogin} className="mt-5 space-y-4">
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Email Address
-                    </label>
-                    <div className="relative">
-                      <Mail className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="email"
-                        required
-                        autoFocus
-                        autoComplete="email"
-                        value={email}
-                        onChange={(e) => {
-                          setEmail(e.target.value);
-                          if (error) setError('');
-                        }}
-                        placeholder="name@company.com"
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-3.5 pl-10 text-sm text-slate-900 outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-950"
-                      />
-                    </div>
+                <form onSubmit={handleLogin} className="mt-6 space-y-3.5">
+                  {/* Email Input matching reference pill + check icon */}
+                  <div className="flex items-center rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 focus-within:border-sky-500">
+                    <input
+                      type="email"
+                      required
+                      autoFocus
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        if (error) setError('');
+                      }}
+                      placeholder="abstracker@gmail.com"
+                      className="w-full bg-transparent text-sm text-slate-800 placeholder:text-slate-400 outline-none"
+                    />
+                    {emailValid && (
+                      <span
+                        title="Valid email format"
+                        className="ml-2 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-emerald-400/70 text-emerald-500"
+                      >
+                        <Check className="h-3 w-3" />
+                      </span>
+                    )}
                   </div>
 
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        Password
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode('reset');
-                          setError('');
-                          setInfoMsg('');
-                        }}
-                        className="text-xs font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400"
-                      >
-                        Forgot password?
-                      </button>
+                  {/* Password Input matching reference mini top label + inline Forgot? */}
+                  <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 focus-within:border-sky-500">
+                    <div className="text-[10px] font-medium leading-none text-slate-400">
+                      Password
                     </div>
-                    <div className="relative">
-                      <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <div className="mt-1 flex items-center gap-2">
                       <input
                         type={showPassword ? 'text' : 'password'}
                         required
@@ -269,42 +166,59 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           setPassword(e.target.value);
                           if (error) setError('');
                         }}
-                        placeholder="Enter password"
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-10 pl-10 text-sm text-slate-900 outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-950"
+                        placeholder="••••••••"
+                        className="w-full bg-transparent text-sm text-slate-800 placeholder:text-slate-400 outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((s) => !s)}
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute top-1/2 right-3 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                        className="p-0.5 text-slate-400 hover:text-slate-600"
                       >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        {showPassword ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('reset');
+                          setError('');
+                          setInfoMsg('');
+                        }}
+                        className="shrink-0 text-xs font-semibold text-sky-500 hover:text-sky-600"
+                      >
+                        Forgot?
                       </button>
                     </div>
                   </div>
 
+                  {/* Rounded Pill Log in CTA matching reference */}
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-rose-600 dark:hover:bg-rose-700"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] py-2.5 text-sm font-semibold text-white shadow-sm hover:from-[#0284c7] hover:to-[#0369a1] disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {submitting ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Signing In...</span>
+                        <span>Logging in...</span>
                       </>
                     ) : (
-                      <>
-                        <span>Sign In to Portal</span>
-                        <ArrowRight className="h-4 w-4" />
-                      </>
+                      <span>Log in</span>
                     )}
                   </button>
                 </form>
 
-                <div className="mt-6 rounded-xl border border-slate-200/80 bg-slate-50 px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
-                  Public registration is disabled. New team members are added directly by an{' '}
-                  <strong className="text-slate-700 dark:text-slate-200">ABSTracker Administrator</strong>.
+                {/* Minimal Authorized Footer (No Registration) */}
+                <div className="mt-6 flex items-center gap-3">
+                  <span className="h-px flex-1 bg-slate-200" />
+                  <span className="text-[11px] font-medium text-slate-400">
+                    authorized team only
+                  </span>
+                  <span className="h-px flex-1 bg-slate-200" />
                 </div>
               </>
             ) : (
@@ -316,65 +230,52 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     setError('');
                     setInfoMsg('');
                   }}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-900"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>Back to Sign In</span>
+                  <span>Back to Log in</span>
                 </button>
 
-                <div className="mt-4 flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
-                  <KeyRound className="h-5 w-5" />
-                </div>
-
-                <h2 className="mt-4 text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+                <h2 className="mt-4 text-2xl font-bold tracking-tight text-slate-900">
                   Reset Password
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Enter your team email address to receive a password reset link.
+                <p className="mt-1 text-xs text-slate-500">
+                  Enter your portal email address to receive a password reset link.
                 </p>
 
                 {infoMsg && (
-                  <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300">
+                  <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
                     <span>{infoMsg}</span>
                   </div>
                 )}
 
                 {error && (
-                  <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>{error}</span>
                   </div>
                 )}
 
-                <form onSubmit={handleResetPassword} className="mt-5 space-y-4">
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Registered Email Address
-                    </label>
-                    <div className="relative">
-                      <Mail className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="email"
-                        required
-                        autoFocus
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="name@company.com"
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-3.5 pl-10 text-sm text-slate-900 outline-none focus:border-rose-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-950"
-                      />
-                    </div>
-                  </div>
-
+                <form onSubmit={handleResetPassword} className="mt-5 space-y-3.5">
+                  <input
+                    type="email"
+                    required
+                    autoFocus
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="abstracker@gmail.com"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-sky-500"
+                  />
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-rose-600 dark:hover:bg-rose-700"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] py-2.5 text-sm font-semibold text-white hover:from-[#0284c7] hover:to-[#0369a1] disabled:opacity-60"
                   >
                     {submitting ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Sending Reset Email...</span>
+                        <span>Sending...</span>
                       </>
                     ) : (
                       <span>Send Reset Link</span>
@@ -384,7 +285,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </>
             )}
           </div>
-        </main>
+
+          <div className="text-center text-[11px] text-slate-400">
+            Admin &amp; Staff Workspace · Contact Admin for new accounts
+          </div>
+        </div>
+
+        {/* Right Transparent Showcase Window over Sunset Car Backdrop */}
+        <div
+          className="relative hidden flex-col justify-between bg-transparent p-6 text-white md:col-span-6 md:flex"
+          style={{
+            background:
+              'linear-gradient(to bottom, rgba(15,23,42,0.45) 0%, rgba(15,23,42,0.05) 35%, transparent 100%)',
+          }}
+        >
+          <div className="flex items-center justify-end gap-5 text-xs font-medium text-white/95">
+            <span>Devices</span>
+            <span>Customers</span>
+            <span>Audit Logs</span>
+            <Menu className="h-4 w-4 text-white/90" />
+          </div>
+
+          <div className="flex items-end justify-between text-[11px] text-white/85">
+            <span className="rounded-full bg-slate-950/40 px-3 py-1 font-medium">
+              Live Fleet &amp; Dealer Portal
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -37,14 +37,15 @@ export function isRootAdminEmail(email?: string | null): boolean {
 }
 
 const EMAIL_AUTH_ERRORS: Record<string, string> = {
-  'auth/invalid-credential': 'Incorrect email address or password. Please verify your credentials.',
-  'auth/wrong-password': 'Incorrect password. Please try again.',
-  'auth/user-not-found': 'No portal account exists for this email. Contact an ABSTracker Admin.',
+  'auth/invalid-credential':
+    'Invalid email or password — or this user has not been created yet in Firebase Console (abstracker-devices -> Authentication -> Users).',
+  'auth/wrong-password': 'Incorrect password. Please try again or click Forgot?.',
+  'auth/user-not-found': 'No account found for this email in abstracker-devices. Add it in Firebase Authentication -> Users.',
   'auth/invalid-email': 'Please enter a valid email address.',
   'auth/user-disabled': 'This account has been disabled in Firebase Authentication.',
   'auth/too-many-requests': 'Too many failed login attempts. Please wait a few minutes before trying again.',
   'auth/operation-not-allowed':
-    'Email/Password sign-in is disabled in Firebase Console -> Authentication -> Sign-in method (abstracker-devices).',
+    'Email/Password sign-in is disabled. Enable Email/Password in Firebase Console -> Authentication -> Sign-in method.',
   'auth/network-request-failed': 'Network error reaching Firebase. Check your internet connection.',
   'auth/email-already-in-use': 'An authentication account with this email already exists.',
   'auth/weak-password': 'Password must be at least 6 characters long.',
@@ -53,11 +54,11 @@ const EMAIL_AUTH_ERRORS: Record<string, string> = {
 export function formatAuthError(err: unknown): string {
   if (typeof err === 'object' && err !== null && 'code' in err) {
     const code = String((err as { code?: string }).code || '');
-    if (EMAIL_AUTH_ERRORS[code]) return EMAIL_AUTH_ERRORS[code];
+    if (EMAIL_AUTH_ERRORS[code]) return `${EMAIL_AUTH_ERRORS[code]} (${code})`;
     if (code === 'permission-denied') {
-      return 'Firestore permission denied. Publish the provided firestore.rules in Firebase Console -> Firestore -> Rules.';
+      return 'Firestore permission denied. Publish firestore.rules in Firebase Console -> Firestore -> Rules.';
     }
-    if (code) return `Authentication error (${code.replace('auth/', '')}).`;
+    if (code) return `Authentication error (${code}).`;
   }
   if (err instanceof Error && err.message) return err.message;
   return 'Request failed. Please try again.';

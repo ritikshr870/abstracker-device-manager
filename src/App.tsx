@@ -29,6 +29,7 @@ import {
   checkDevicesEmpty,
   createDeviceRecord,
   deleteDeviceRecord,
+  getBundledInitialRecords,
   importDeviceRecords,
   recordActivityLog,
   resolvePortalUser,
@@ -176,6 +177,7 @@ export function App() {
       },
       (err) => {
         setLoadError(formatAuthError(err));
+        setRecords((prev) => (prev.length > 0 ? prev : getBundledInitialRecords()));
         setLoading(false);
       }
     );

@@ -11,10 +11,10 @@ import {
   Shield,
   Megaphone,
   Wrench,
-  Menu,
   AlertCircle,
   Copy,
   Radio,
+  ChevronLeft,
 } from 'lucide-react';
 import type {
   ChatDeviceRef,
@@ -42,6 +42,8 @@ interface TeamChatViewProps {
   teamUsers: PortalUser[];
   chatMeta: Record<string, ChatRoomMeta>;
   records: SimRecord[];
+  requestedRoomId?: string;
+  onRoomChange?: (roomId: string) => void;
   onInspectDevice: (deviceId: string, imei?: string) => void;
   onToast: (msg: string, tone?: 'ok' | 'err') => void;
 }
@@ -106,11 +108,24 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({
   teamUsers,
   chatMeta,
   records,
+  requestedRoomId,
+  onRoomChange,
   onInspectDevice,
   onToast,
 }) => {
-  const [activeRoomId, setActiveRoomId] = React.useState('general');
+  const [activeRoomId, setActiveRoomId] = React.useState(requestedRoomId || 'general');
   const [sidebarOpenMobile, setSidebarOpenMobile] = React.useState(false);
+
+  React.useEffect(() => {
+    if (requestedRoomId) {
+      setActiveRoomId(requestedRoomId);
+      setSidebarOpenMobile(false);
+    }
+  }, [requestedRoomId]);
+
+  React.useEffect(() => {
+    onRoomChange?.(activeRoomId);
+  }, [activeRoomId, onRoomChange]);
   const [memberSearch, setMemberSearch] = React.useState('');
 
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
@@ -299,12 +314,14 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({
   const onlineCount = directoryContacts.filter((c) => c.online).length + 1;
 
   return (
-    <div className="relative flex h-[calc(100dvh-9.75rem)] min-h-[460px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs lg:h-[calc(100vh-7.5rem)] dark:border-slate-800 dark:bg-slate-900">
+    <div className="relative flex h-[calc(100dvh-9.25rem)] min-h-[430px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs lg:h-[calc(100vh-7.5rem)] dark:border-slate-800 dark:bg-slate-900">
       {/* Left Conversation Directory */}
       <aside
         className={`${
-          sidebarOpenMobile ? 'flex absolute inset-y-0 left-0 z-30 shadow-2xl' : 'hidden'
-        } w-72 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 md:static md:flex dark:border-slate-800 dark:bg-slate-950/60`}
+          sidebarOpenMobile
+            ? 'flex absolute inset-0 z-30 w-full bg-white dark:bg-slate-900'
+            : 'hidden'
+        } shrink-0 flex-col border-r border-slate-200 md:static md:flex md:w-72 md:bg-slate-50 dark:border-slate-800 dark:md:bg-slate-950`}
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -313,10 +330,20 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({
               Team Chat
             </span>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            {onlineCount} Online
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              {onlineCount} Online
+            </span>
+            <button
+              type="button"
+              onClick={() => setSidebarOpenMobile(false)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 md:hidden dark:hover:bg-slate-800"
+              title="Back to chat"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="p-3">
@@ -439,14 +466,16 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({
       {/* Right Active Conversation */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Room Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5 sm:px-4 sm:py-3 dark:border-slate-800">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={() => setSidebarOpenMobile((s) => !s)}
-              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 md:hidden dark:border-slate-700 dark:text-slate-300"
+              onClick={() => setSidebarOpenMobile(true)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 md:hidden dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              title="Switch Channel or DM"
             >
-              <Menu className="h-4 w-4" />
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>Chats</span>
             </button>
 
             {activeChannel ? (
@@ -640,7 +669,7 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+                      <div className="flex items-center gap-0.5 opacity-100 transition md:opacity-0 md:group-hover:opacity-100">
                         {!isAnnouncementsRestricted && (
                           <button
                             type="button"
@@ -771,13 +800,13 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({
               )}
 
               {/* Quick Reply Pills */}
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 {QUICK_REPLIES.map((qr) => (
                   <button
                     key={qr}
                     type="button"
                     onClick={() => void handleSend(undefined, qr)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    className="shrink-0 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                   >
                     {qr}
                   </button>

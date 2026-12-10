@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { StatusBar, Style } from '@capacitor/status-bar';
+import { StatusBar } from '@capacitor/status-bar';
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
@@ -17,27 +17,55 @@ export interface AppNotificationPayload {
 }
 
 let swReg: ServiceWorkerRegistration | null = null;
+let channelReady = false;
+let nextNotifId = Math.floor(Date.now() % 1_000_000) + 100;
 const dispatchedTags = new Set<string>();
+
+export function isNativeApp(): boolean {
+  return Capacitor.isNativePlatform();
+}
 
 function playSubtleChime(): void {
   if (typeof window === 'undefined') return;
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate([90, 40, 90]);
+    }
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(740, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(988, ctx.currentTime + 0.08);
-    gain.gain.setValueAtTime(0.06, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.frequency.setValueAtTime(784, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1046.5, ctx.currentTime + 0.09);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start();
-    osc.stop(ctx.currentTime + 0.24);
+    osc.stop(ctx.currentTime + 0.26);
   } catch {
-    // Ignore autoplay AudioContext restrictions before user interaction
+    // Ignore autoplay / AudioContext restrictions before user gesture
+  }
+}
+
+async function ensureNativeChannel(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || channelReady) return;
+  try {
+    await LocalNotifications.createChannel({
+      id: 'abstracker_alerts',
+      name: 'ABSTracker Messages & Alerts',
+      description: 'Live team chat messages and fleet device notifications',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+    });
+    channelReady = true;
+  } catch {
+    // Channel may already exist or API < 26
   }
 }
 
@@ -48,22 +76,15 @@ export async function initNotificationEngine(
 
   if (Capacitor.isNativePlatform()) {
     try {
-      await StatusBar.setStyle({ style: Style.Dark });
-      await StatusBar.setBackgroundColor({ color: '#0f172a' });
+      await StatusBar.setOverlaysWebView({ overlay: true });
+      await StatusBar.hide();
     } catch {
       // Ignore if unavailable
     }
 
-    try {
-      await LocalNotifications.createChannel({
-        id: 'abstracker_alerts',
-        name: 'ABSTracker Alerts & Chat',
-        description: 'Live team chat messages and device activation alerts',
-        importance: 5,
-        visibility: 1,
-        vibration: true,
-      });
+    await ensureNativeChannel();
 
+    try {
       const handle = await LocalNotifications.addListener(
         'localNotificationActionPerformed',
         (event) => {
@@ -124,6 +145,7 @@ export async function getNotificationPermissionState(): Promise<NotificationPerm
 export async function requestPushPermission(): Promise<NotificationPermissionState> {
   if (Capacitor.isNativePlatform()) {
     try {
+      await ensureNativeChannel();
       const res = await LocalNotifications.requestPermissions();
       return res.display === 'granted' ? 'granted' : 'denied';
     } catch {
@@ -140,10 +162,13 @@ export async function requestPushPermission(): Promise<NotificationPermissionSta
   }
 }
 
-export async function dispatchPushNotification(payload: AppNotificationPayload): Promise<void> {
-  if (dispatchedTags.has(payload.tag)) return;
+export async function dispatchPushNotification(
+  payload: AppNotificationPayload,
+  forceUnique = false
+): Promise<boolean> {
+  if (!forceUnique && dispatchedTags.has(payload.tag)) return false;
   dispatchedTags.add(payload.tag);
-  if (dispatchedTags.size > 300) {
+  if (dispatchedTags.size > 400) {
     const first = dispatchedTags.values().next().value;
     if (first) dispatchedTags.delete(first);
   }
@@ -151,37 +176,44 @@ export async function dispatchPushNotification(payload: AppNotificationPayload):
   playSubtleChime();
 
   const perm = await getNotificationPermissionState();
-  if (perm !== 'granted') return;
+  if (perm !== 'granted') return false;
 
   if (Capacitor.isNativePlatform()) {
     try {
+      await ensureNativeChannel();
+      nextNotifId = (nextNotifId % 2_000_000_000) + 1;
       await LocalNotifications.schedule({
         notifications: [
           {
-            id: payload.id || Math.floor(Date.now() % 2_000_000_000),
+            id: payload.id || nextNotifId,
             title: payload.title,
             body: payload.body,
             channelId: 'abstracker_alerts',
+            smallIcon: 'ic_stat_abstracker',
+            iconColor: '#E11D48',
             extra: payload.data || {},
           },
         ],
       });
+      return true;
     } catch {
-      // Ignore native scheduling error
+      return false;
     }
-    return;
   }
 
   try {
-    if (swReg && 'showNotification' in swReg) {
-      await swReg.showNotification(payload.title, {
-        body: payload.body,
-        icon: '/icon-192.png',
-        badge: '/icon-192.png',
-        tag: payload.tag,
-        data: payload.data || {},
-      });
-      return;
+    if ('serviceWorker' in navigator) {
+      const reg = swReg || (await navigator.serviceWorker.ready.catch(() => null));
+      if (reg && 'showNotification' in reg) {
+        await reg.showNotification(payload.title, {
+          body: payload.body,
+          icon: '/icon-192.png',
+          badge: '/icon-192.png',
+          tag: payload.tag,
+          data: payload.data || {},
+        });
+        return true;
+      }
     }
     if ('Notification' in window) {
       const n = new Notification(payload.title, {
@@ -193,8 +225,10 @@ export async function dispatchPushNotification(payload: AppNotificationPayload):
         window.focus();
         n.close();
       };
+      return true;
     }
   } catch {
-    // Ignore restricted Notification fallback
+    // Ignore restricted Notification constructor on mobile WebView
   }
+  return false;
 }

@@ -33,7 +33,7 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
 
   return (
     <div
-      className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
+      className={`grid grid-cols-2 gap-2.5 sm:grid-cols-2 sm:gap-3 ${
         hideFinancials ? 'lg:grid-cols-4' : 'lg:grid-cols-5'
       }`}
     >
@@ -135,7 +135,7 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
         <button
           type="button"
           onClick={() => onQuickFilter('due')}
-          className={`flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-2xs dark:bg-slate-900 ${cardHighlight('due')}`}
+          className={`col-span-2 flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-2xs sm:col-span-1 dark:bg-slate-900 ${cardHighlight('due')}`}
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Payment Due</span>

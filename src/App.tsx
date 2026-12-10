@@ -104,6 +104,7 @@ import {
   dispatchPushNotification,
   getNotificationPermissionState,
   initNotificationEngine,
+  isNativeApp,
   requestPushPermission,
 } from './services/notificationService';
 
@@ -146,8 +147,17 @@ export function App() {
   const [alertsOpen, setAlertsOpen] = React.useState(false);
   const [pushPermission, setPushPermission] = React.useState<NotificationPermissionState>('default');
   const [unreadChatCount, setUnreadChatCount] = React.useState(0);
+  const [requestedChatRoom, setRequestedChatRoom] = React.useState<string | undefined>(undefined);
+  const [dismissedPushBanner, setDismissedPushBanner] = React.useState(false);
+  const [liveBanner, setLiveBanner] = React.useState<{
+    id: string;
+    title: string;
+    body: string;
+    view: ActiveView;
+    roomId?: string;
+  } | null>(null);
   const [recentAlerts, setRecentAlerts] = React.useState<
-    { id: string; title: string; body: string; time: string; view?: ActiveView }[]
+    { id: string; title: string; body: string; time: string; view?: ActiveView; roomId?: string }[]
   >([]);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState('');
@@ -182,11 +192,24 @@ export function App() {
   } | null>(null);
 
   const autoSeededRef = React.useRef(false);
-  const sessionStartedAtRef = React.useRef<number>(Date.now());
   const seenChatMsgRef = React.useRef<Record<string, number>>({});
+  const chatMetaPrimedRef = React.useRef(false);
   const seenLogIdsRef = React.useRef<Set<string>>(new Set());
   const logsPrimedRef = React.useRef(false);
   const activeViewRef = React.useRef<ActiveView>('devices');
+  const activeChatRoomRef = React.useRef<string>('general');
+  const bannerTimeoutRef = React.useRef<number | null>(null);
+
+  const showLiveBanner = React.useCallback(
+    (payload: { id: string; title: string; body: string; view: ActiveView; roomId?: string }) => {
+      setLiveBanner(payload);
+      if (bannerTimeoutRef.current) window.clearTimeout(bannerTimeoutRef.current);
+      bannerTimeoutRef.current = window.setTimeout(() => {
+        setLiveBanner(null);
+      }, 4800);
+    },
+    []
+  );
 
   React.useEffect(() => {
     activeViewRef.current = activeView;
@@ -204,7 +227,10 @@ export function App() {
     void initNotificationEngine((data) => {
       if (data?.view) {
         setActiveView(data.view as ActiveView);
-        if (data.view === 'chat') setUnreadChatCount(0);
+        if (data.view === 'chat') {
+          if (data.roomId) setRequestedChatRoom(data.roomId);
+          setUnreadChatCount(0);
+        }
       }
     }).then((fn) => {
       if (active) cleanup = fn;
@@ -245,18 +271,19 @@ export function App() {
         setSelectedIds(new Set());
         setDrawerRecordId(null);
         autoSeededRef.current = false;
-        sessionStartedAtRef.current = Date.now();
         seenChatMsgRef.current = {};
+        chatMetaPrimedRef.current = false;
         seenLogIdsRef.current = new Set();
         logsPrimedRef.current = false;
         setUnreadChatCount(0);
         setRecentAlerts([]);
+        setLiveBanner(null);
         setAuthReady(true);
         return;
       }
 
-      sessionStartedAtRef.current = Date.now();
       seenChatMsgRef.current = {};
+      chatMetaPrimedRef.current = false;
       seenLogIdsRef.current = new Set();
       logsPrimedRef.current = false;
 
@@ -371,37 +398,80 @@ export function App() {
 
   React.useEffect(() => {
     if (!portalUser) return;
-    const timer = window.setTimeout(() => {
+    const logsTimer = window.setTimeout(() => {
       logsPrimedRef.current = true;
-    }, 3000);
-    return () => window.clearTimeout(timer);
+    }, 2500);
+    const chatTimer = window.setTimeout(() => {
+      chatMetaPrimedRef.current = true;
+    }, 1500);
+    const permTimer = window.setTimeout(() => {
+      if (isNativeApp()) {
+        void getNotificationPermissionState().then((state) => {
+          setPushPermission(state);
+          if (state === 'default') {
+            void requestPushPermission().then((res) => setPushPermission(res));
+          }
+        });
+      }
+    }, 800);
+    return () => {
+      window.clearTimeout(logsTimer);
+      window.clearTimeout(chatTimer);
+      window.clearTimeout(permTimer);
+    };
   }, [portalUser]);
 
   React.useEffect(() => {
     if (!portalUser) return;
+    const entries = Object.entries(chatMeta || {});
+    if (!chatMetaPrimedRef.current) {
+      for (const [roomId, meta] of entries) {
+        if (meta?.lastAt) seenChatMsgRef.current[roomId] = meta.lastAt;
+      }
+      if (entries.length > 0) {
+        chatMetaPrimedRef.current = true;
+      }
+      return;
+    }
+
     let newUnread = 0;
-    for (const [roomId, meta] of Object.entries(chatMeta || {})) {
+    for (const [roomId, meta] of entries) {
       if (!meta || !meta.lastAt) continue;
       const prevSeen = seenChatMsgRef.current[roomId] || 0;
-      if (meta.lastAt <= sessionStartedAtRef.current) {
-        seenChatMsgRef.current[roomId] = meta.lastAt;
-        continue;
-      }
       if (meta.lastAt > prevSeen) {
         seenChatMsgRef.current[roomId] = meta.lastAt;
         const senderEmail = (meta.lastSenderEmail || '').toLowerCase();
         if (senderEmail && senderEmail !== portalUser.email.toLowerCase()) {
+          const isReadingThisRoom =
+            activeViewRef.current === 'chat' && activeChatRoomRef.current === roomId;
           if (activeViewRef.current !== 'chat') newUnread += 1;
-          const title = `Message from ${meta.lastSenderName || 'Team Member'}`;
+          const roomLabel =
+            roomId === 'general'
+              ? 'Team General'
+              : roomId === 'support'
+                ? 'Field & SIM Desk'
+                : roomId === 'notices'
+                  ? 'Announcements'
+                  : 'Direct Message';
+          const title = `${meta.lastSenderName || 'Team Member'} (${roomLabel})`;
           const body = meta.lastMessage || 'Sent a device update in Team Chat';
-          const time = new Date(meta.lastAt).toLocaleTimeString([], {
+          const time = new Date().toLocaleTimeString([], {
             hour: '2-digit',
             minute: '2-digit',
           });
           setRecentAlerts((prev) => [
-            { id: `${roomId}-${meta.lastAt}`, title, body, time, view: 'chat' },
-            ...prev.slice(0, 9),
+            { id: `${roomId}-${meta.lastAt}`, title, body, time, view: 'chat', roomId },
+            ...prev.slice(0, 14),
           ]);
+          if (!isReadingThisRoom) {
+            showLiveBanner({
+              id: `chat-${roomId}-${meta.lastAt}`,
+              title,
+              body,
+              view: 'chat',
+              roomId,
+            });
+          }
           void dispatchPushNotification({
             title,
             body,
@@ -414,7 +484,7 @@ export function App() {
     if (newUnread > 0) {
       setUnreadChatCount((c) => c + newUnread);
     }
-  }, [chatMeta, portalUser]);
+  }, [chatMeta, portalUser, showLiveBanner]);
 
   React.useEffect(() => {
     if (!portalUser) return;
@@ -428,40 +498,53 @@ export function App() {
       return;
     }
 
-    for (const l of activityLogs.slice(0, 6)) {
+    const ACTION_TITLES: Partial<Record<ActivityLog['action'], string>> = {
+      DEVICE_CREATED: 'New Device Added',
+      DEVICE_UPDATED: 'Device Updated',
+      DEVICE_ACTIVATED: 'Device Activated',
+      DEVICE_INACTIVATED: 'Device Inactivated',
+      PAYMENT_MARKED_PAID: 'Payment Settled',
+      BULK_UPDATE: 'Bulk Device Update',
+      DEVICE_DELETED: 'Device Deleted',
+      BULK_DELETE: 'Bulk Device Delete',
+      IMPORT_EXCEL: 'Excel Import Complete',
+      DEALER_UPDATED: 'Dealer Updated',
+      DEALER_DELETED: 'Dealer Deleted',
+      LEDGER_ADDED: 'Ledger Entry Added',
+      USER_CREATED: 'Team User Created',
+      USER_UPDATED: 'Team User Updated',
+    };
+
+    for (const l of activityLogs.slice(0, 8)) {
       if (seenLogIdsRef.current.has(l.id)) continue;
       seenLogIdsRef.current.add(l.id);
       if ((l.actorEmail || '').toLowerCase() === portalUser.email.toLowerCase()) continue;
-      if (
-        l.action === 'DEVICE_ACTIVATED' ||
-        l.action === 'DEVICE_CREATED' ||
-        l.action === 'PAYMENT_MARKED_PAID'
-      ) {
-        const title =
-          l.action === 'DEVICE_ACTIVATED'
-            ? 'Device Activated'
-            : l.action === 'PAYMENT_MARKED_PAID'
-              ? 'Payment Settled'
-              : 'New Device Added';
-        const targetRef = l.targetVehicle || l.targetImei || l.targetCustomer || l.targetDealer || '';
-        const body = `${l.actorName}: ${l.summary}${targetRef ? ` (${targetRef})` : ''}`;
-        const time = new Date().toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        });
-        setRecentAlerts((prev) => [
-          { id: l.id, title, body, time, view: 'logs' },
-          ...prev.slice(0, 9),
-        ]);
-        void dispatchPushNotification({
-          title,
-          body,
-          tag: `log-${l.id}`,
-          data: { view: 'logs' },
-        });
-      }
+      const title = ACTION_TITLES[l.action];
+      if (!title) continue;
+      const targetRef = l.targetVehicle || l.targetImei || l.targetCustomer || l.targetDealer || '';
+      const body = `${l.actorName}: ${l.summary}${targetRef ? ` (${targetRef})` : ''}`;
+      const time = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setRecentAlerts((prev) => [
+        { id: l.id, title, body, time, view: 'logs' },
+        ...prev.slice(0, 14),
+      ]);
+      showLiveBanner({
+        id: `log-${l.id}`,
+        title,
+        body,
+        view: 'logs',
+      });
+      void dispatchPushNotification({
+        title,
+        body,
+        tag: `log-${l.id}`,
+        data: { view: 'logs' },
+      });
     }
-  }, [activityLogs, portalUser]);
+  }, [activityLogs, portalUser, showLiveBanner]);
 
   const handleSignOut = async () => {
     if (portalUser) {
@@ -1076,31 +1159,32 @@ export function App() {
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Clean Single-Row Top Command Header */}
-        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-200/90 bg-white/95 px-4 backdrop-blur-sm sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200/90 bg-white/95 px-3 backdrop-blur-sm sm:h-16 sm:gap-3 sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden dark:border-slate-700 dark:text-slate-300"
+              className="shrink-0 rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden dark:border-slate-700 dark:text-slate-300"
+              aria-label="Open menu"
             >
               <Menu className="h-4 w-4" />
             </button>
             <img
               src="/abstracker-logo.jpg"
               alt="ABSTracker"
-              className="h-9 w-9 rounded-xl border border-slate-200 bg-white object-contain p-0.5 lg:hidden dark:border-slate-700"
+              className="h-8 w-8 shrink-0 rounded-xl border border-slate-200 bg-white object-contain p-0.5 sm:h-9 sm:w-9 lg:hidden dark:border-slate-700"
             />
-            <h1 className="truncate text-base font-bold tracking-tight text-slate-900 dark:text-white">
+            <h1 className="truncate text-sm font-bold tracking-tight text-slate-900 sm:text-base dark:text-white">
               {VIEW_TITLES[activeView]}
             </h1>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {/* Quick Live Team Chat */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {/* Quick Live Team Chat (Desktop / Tablet; Mobile uses Bottom Nav) */}
             <button
               type="button"
               onClick={() => selectView('chat')}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                 activeView === 'chat'
                   ? 'border-sky-500 bg-sky-50 text-sky-700 dark:border-sky-600 dark:bg-sky-950/50 dark:text-sky-300'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
@@ -1159,9 +1243,35 @@ export function App() {
                           <span>Push Alerts</span>
                         </div>
                         {pushPermission === 'granted' ? (
-                          <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                            Enabled
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void dispatchPushNotification(
+                                  {
+                                    title: 'ABSTracker Test Notification',
+                                    body: 'Push notifications, sound, and deep-linking are active.',
+                                    tag: `test-${Date.now()}`,
+                                    data: { view: 'chat', roomId: 'general' },
+                                  },
+                                  true
+                                );
+                                showLiveBanner({
+                                  id: `test-${Date.now()}`,
+                                  title: 'Test Notification Sent',
+                                  body: 'Notification system is working for messages and activity.',
+                                  view: 'chat',
+                                  roomId: 'general',
+                                });
+                              }}
+                              className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                            >
+                              Test
+                            </button>
+                            <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                              On
+                            </span>
+                          </div>
                         ) : (
                           <button
                             type="button"
@@ -1244,6 +1354,7 @@ export function App() {
                                 key={a.id}
                                 type="button"
                                 onClick={() => {
+                                  if (a.roomId) setRequestedChatRoom(a.roomId);
                                   if (a.view) selectView(a.view);
                                   setAlertsOpen(false);
                                 }}
@@ -1301,17 +1412,43 @@ export function App() {
                   setPresetDealerForNew('');
                   setFormOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600 dark:hover:bg-rose-700"
+                className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-2.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 sm:gap-1.5 sm:px-3.5 dark:bg-rose-600 dark:hover:bg-rose-700"
               >
                 <Plus className="h-4 w-4" />
-                <span>Add Device</span>
+                <span className="sm:hidden">Add</span>
+                <span className="hidden sm:inline">Add Device</span>
               </button>
             )}
           </div>
         </header>
 
         {/* Main Workspace Body */}
-        <main className="mx-auto w-full max-w-[1520px] flex-1 space-y-4 px-3.5 pt-4 pb-24 sm:px-6 sm:py-5 lg:pb-6">
+        <main className="mx-auto w-full max-w-[1520px] flex-1 space-y-4 px-3 pt-3.5 pb-24 sm:px-6 sm:py-5 lg:pb-6">
+          {pushPermission === 'default' && !dismissedPushBanner && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
+              <div className="flex items-center gap-2 font-medium text-amber-900 dark:text-amber-200">
+                <BellRing className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>Turn on alerts to receive instant notifications for Team Chat & device updates.</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleEnablePush()}
+                  className="rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800 dark:bg-rose-600"
+                >
+                  Enable Alerts
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedPushBanner(true)}
+                  className="rounded-lg p-1 text-amber-700 hover:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-900/40"
+                  aria-label="Dismiss alert prompt"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           {seedProgress && (
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-semibold text-sky-800 dark:border-sky-900 dark:bg-sky-950/50 dark:text-sky-300">
               <div className="flex items-center gap-2.5">
@@ -1689,6 +1826,10 @@ export function App() {
               teamUsers={teamUsers}
               chatMeta={chatMeta}
               records={records}
+              requestedRoomId={requestedChatRoom}
+              onRoomChange={(roomId) => {
+                activeChatRoomRef.current = roomId;
+              }}
               onInspectDevice={handleInspectChatDevice}
               onToast={showToast}
             />
@@ -1874,6 +2015,42 @@ export function App() {
             <pre className="mt-3 flex-1 overflow-auto rounded-xl border border-slate-200 bg-slate-950 p-4 font-mono text-[11px] leading-relaxed text-emerald-300 dark:border-slate-800">
               {COMPLETE_FIRESTORE_RULES}
             </pre>
+          </div>
+        </div>
+      )}
+
+      {liveBanner && (
+        <div className="fixed inset-x-3 top-3 z-50 sm:inset-x-auto sm:top-4 sm:right-5 sm:w-96">
+          <div className="flex items-start gap-2.5 rounded-2xl border border-slate-200 bg-white p-3 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => {
+                if (liveBanner.roomId) setRequestedChatRoom(liveBanner.roomId);
+                selectView(liveBanner.view);
+                setLiveBanner(null);
+              }}
+              className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+            >
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white">
+                <BellRing className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                  {liveBanner.title}
+                </div>
+                <p className="line-clamp-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  {liveBanner.body}
+                </p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLiveBanner(null)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label="Close notification"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       )}

@@ -502,7 +502,38 @@ export const DailyReportView: React.FC<DailyReportViewProps> = ({
 
       {/* Report Table Preview */}
       <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="table-scroll-area overflow-x-auto">
+        {/* Mobile Cards */}
+        <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800/80">
+          {matchedData.rows.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+              No records match the selected date, dealer, and user filter.
+            </div>
+          ) : (
+            matchedData.rows.map((r, idx) => (
+              <div key={`mdr-${idx}`} className="space-y-1.5 p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900 dark:text-white">{r.customerName}</span>
+                  <span className="font-mono-num text-[11px] text-slate-500">{r.date}</span>
+                </div>
+                <div className="font-mono-num flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <span>{r.vehicleNumber}</span>
+                  <span>·</span>
+                  <span>{r.imei}</span>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-500">
+                    {r.dealerName} · {r.userHandledBy}
+                  </span>
+                  <span className="font-mono-num font-bold text-slate-900 dark:text-white">
+                    {r.rateAmount > 0 ? formatINR(r.rateAmount) : r.planTenure}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="table-scroll-area hidden overflow-x-auto md:block">
           <table className="w-full min-w-[960px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">

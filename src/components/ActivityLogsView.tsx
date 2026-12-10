@@ -331,7 +331,56 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
 
       {/* Audit Log Table */}
       <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="table-scroll-area overflow-x-auto">
+        {/* Mobile Timeline Cards */}
+        <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800/80">
+          {filteredLogs.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+              No activity events match your filters.
+            </div>
+          ) : (
+            filteredLogs.map((log) => {
+              const badge = ACTION_BADGES[log.action] || ACTION_BADGES.DEVICE_UPDATED;
+              const canJump = Boolean(log.targetImei && activeImeiSet.has(log.targetImei));
+              return (
+                <div key={`mlog-${log.id}`} className="space-y-1.5 p-3.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${badge.style}`}>
+                      {badge.icon}
+                      {badge.label}
+                    </span>
+                    <span className="font-mono-num text-[10px] text-slate-400">
+                      {new Date(log.createdAt).toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                  <div className="font-semibold text-slate-900 dark:text-white">{log.summary}</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>{log.actorName || log.actorEmail}</span>
+                    {log.targetImei && (
+                      <button
+                        type="button"
+                        disabled={!canJump}
+                        onClick={() => onInspectImei(log.targetImei!)}
+                        className={`font-mono-num font-semibold ${
+                          canJump ? 'text-sky-600 underline dark:text-sky-400' : 'text-slate-400'
+                        }`}
+                      >
+                        {log.targetVehicle ? `${log.targetVehicle} · ` : ''}
+                        {log.targetImei}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="table-scroll-area hidden overflow-x-auto md:block">
           <table className="w-full min-w-[920px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">

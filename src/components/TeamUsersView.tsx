@@ -418,7 +418,72 @@ export const TeamUsersView: React.FC<TeamUsersViewProps> = ({ users, currentUser
             />
           </div>
 
-          <div className="table-scroll-area overflow-x-auto">
+          {/* Mobile User Cards */}
+          <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800/80">
+            {mergedUsers.map((u) => {
+              const isRoot = isRootAdminEmail(u.email);
+              const isSelf = u.uid === currentUser.uid;
+              const busy = busyUid === u.uid;
+              return (
+                <div key={`mu-${u.uid}`} className="space-y-2 p-4 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-bold text-slate-900 dark:text-white">{u.name}</span>
+                        {isRoot && (
+                          <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white dark:bg-rose-600">
+                            Root
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400">{u.email}</div>
+                    </div>
+                    <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${ROLE_LABELS[u.role].style}`}>
+                      {ROLE_LABELS[u.role].label}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className={`text-[11px] font-semibold ${u.active ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      {u.active ? '● Active' : '○ Disabled'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openEditUser(u)}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                      >
+                        Edit
+                      </button>
+                      {!isRoot && !isSelf && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleToggleActive(u)}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:border-slate-700 dark:text-amber-300"
+                          >
+                            {u.active ? 'Disable' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmRemoveUser(u)}
+                            className="rounded-lg border border-rose-200 p-1.5 text-rose-600 dark:border-rose-900"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="table-scroll-area hidden overflow-x-auto md:block">
             <table className="w-full min-w-[680px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">

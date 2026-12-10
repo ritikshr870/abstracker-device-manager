@@ -1,0 +1,101 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build ABSTracker Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies and build web bundle
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Setup Android SDK licenses and Platform 37
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37" "platform-tools" || true
+
+      - name: Build Debug & Release APKs
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug assembleRelease --no-daemon
+
+      - name: Sign Release APK and Collect Outputs
+        run: |
+          mkdir -p apk-out
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk-out/ABSTracker-debug.apk
+
+          RELEASE_UNSIGNED="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$RELEASE_UNSIGNED" ]; then
+            RELEASE_UNSIGNED="android/app/build/outputs/apk/release/app-release.apk"
+          fi
+
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/abstracker-release.jks" \
+            -alias abstracker \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "abstracker2026" -keypass "abstracker2026" \
+            -dname "CN=ABSTracker, OU=Mobile, O=ABSTracker, L=Patna, S=BR, C=IN"
+
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$RELEASE_UNSIGNED" "$RUNNER_TEMP/app-release-aligned.apk"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$RUNNER_TEMP/abstracker-release.jks" \
+            --ks-key-alias abstracker \
+            --ks-pass pass:"abstracker2026" \
+            --key-pass pass:"abstracker2026" \
+            --out apk-out/ABSTracker-release.apk \
+            "$RUNNER_TEMP/app-release-aligned.apk"
+
+          "$BUILD_TOOLS_DIR/apksigner" verify apk-out/ABSTracker-release.apk
+          ls -lh apk-out/
+
+      - name: Upload APK Workflow Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ABSTracker-Android-APK
+          path: apk-out/*.apk
+          retention-days: 90
+
+      - name: Publish Direct APK Release Assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk apk-out/ABSTracker-debug.apk apk-out/ABSTracker-release.apk --clobber
+          else
+            gh release create latest-apk apk-out/ABSTracker-debug.apk apk-out/ABSTracker-release.apk \
+              --title "ABSTracker Android APK" \
+              --notes "Automated Capacitor Android APK builds (Debug & Signed Release) built from main."
+          fi

@@ -432,7 +432,123 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             </div>
           </div>
 
-          <div className="table-scroll-area overflow-x-auto">
+          {/* Mobile Dealer Ledger Cards (< md) */}
+          <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800/80">
+            {filteredDealers.map((d) => (
+              <div
+                key={`mdlr-${d.name}`}
+                onClick={() => onSelectDealerName(d.name)}
+                className="space-y-2.5 p-4 active:bg-slate-50 dark:active:bg-slate-800/40"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">{d.name}</div>
+                    {(d.profile?.phone || d.profile?.city) && (
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {[d.profile.phone, d.profile.city].filter(Boolean).join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                  <span
+                    className={`font-mono-num rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                      d.closingBalance > 0
+                        ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                        : d.closingBalance < 0
+                          ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                          : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    }`}
+                  >
+                    {formatINR(d.closingBalance)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-2.5 text-[11px] dark:bg-slate-800/60">
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">1Y Rate: </span>
+                    <strong className="font-mono-num text-slate-800 dark:text-white">
+                      {d.rate1 > 0 ? formatINR(d.rate1) : '—'}
+                    </strong>
+                    <span className="text-slate-400"> ({d.bill1Count})</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">2Y Rate: </span>
+                    <strong className="font-mono-num text-slate-800 dark:text-white">
+                      {d.rate2 > 0 ? formatINR(d.rate2) : '—'}
+                    </strong>
+                    <span className="text-slate-400"> ({d.bill2Count})</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">Billed: </span>
+                    <strong className="font-mono-num text-slate-800 dark:text-white">
+                      {formatINR(d.totalBilled)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">Paid: </span>
+                    <strong className="font-mono-num text-emerald-600 dark:text-emerald-400">
+                      {formatINR(d.totalPaid)}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                  {canEdit && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onEditDealer({
+                            id: d.profile?.id,
+                            name: d.name,
+                            phone: d.profile?.phone || '',
+                            city: d.profile?.city || '',
+                            rate1Year: d.rate1,
+                            rate2Year: d.rate2,
+                            openingBalance: d.openingBalance,
+                            notes: d.profile?.notes || '',
+                          })
+                        }
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                      >
+                        Set Price
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openNewEntry(d.name)}
+                        className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                      >
+                        + Payment
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onSelectDealerName(d.name)}
+                    className="flex-1 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white dark:bg-slate-800"
+                  >
+                    Open Khata
+                  </button>
+                  {isAdmin && onDeleteDealer && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onDeleteDealer({
+                          id: d.profile?.id,
+                          name: d.name,
+                          count: d.matchingDevices.length,
+                        })
+                      }
+                      className="rounded-lg border border-slate-200 p-1.5 text-rose-600 dark:border-slate-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="table-scroll-area hidden overflow-x-auto md:block">
             <table className="w-full min-w-[920px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
@@ -718,7 +834,52 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
           {/* Statement Table */}
           <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="table-scroll-area overflow-x-auto">
+            {/* Mobile Statement Cards */}
+            <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800/80">
+              {statementRows.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No ledger transactions found.
+                </div>
+              ) : (
+                statementRows.map((row, idx) => (
+                  <div key={`mstmt-${idx}`} className="space-y-1.5 p-3.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-num text-[11px] text-slate-500">{row.date}</span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                          row.credit > 0
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {row.kind}
+                      </span>
+                    </div>
+                    <div className="font-semibold text-slate-900 dark:text-white">{row.particulars}</div>
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-[11px] text-slate-500">{row.modeOrRate}</span>
+                      <div className="flex items-center gap-3 font-mono-num">
+                        {row.debit > 0 && (
+                          <span className="font-semibold text-rose-600 dark:text-rose-400">
+                            +{formatINR(row.debit)}
+                          </span>
+                        )}
+                        {row.credit > 0 && (
+                          <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                            -{formatINR(row.credit)}
+                          </span>
+                        )}
+                        <span className="font-bold text-slate-900 dark:text-white">
+                          Bal {formatINR(row.runningBalance)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="table-scroll-area hidden overflow-x-auto md:block">
               <table className="w-full min-w-[820px] border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">

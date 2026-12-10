@@ -299,7 +299,7 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({
   const onlineCount = directoryContacts.filter((c) => c.online).length + 1;
 
   return (
-    <div className="relative flex h-[calc(100vh-8.5rem)] min-h-[540px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+    <div className="relative flex h-[calc(100dvh-9.75rem)] min-h-[460px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs lg:h-[calc(100vh-7.5rem)] dark:border-slate-800 dark:bg-slate-900">
       {/* Left Conversation Directory */}
       <aside
         className={`${

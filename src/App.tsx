@@ -26,6 +26,7 @@ import {
   ShieldCheck,
   MessageSquare,
   Bell,
+  BellRing,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth, formatAuthError } from './lib/firebase';
@@ -97,6 +98,14 @@ import { BulkEditModal } from './components/BulkEditModal';
 import { DealerModal, type DealerModalState } from './components/DealerModal';
 import { AuthScreen } from './components/AuthScreen';
 import { DashboardSkeletonLoader, WorkspaceSplashLoader } from './components/LoadingStates';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import {
+  type NotificationPermissionState,
+  dispatchPushNotification,
+  getNotificationPermissionState,
+  initNotificationEngine,
+  requestPushPermission,
+} from './services/notificationService';
 
 const INITIAL_FILTERS: FilterState = {
   search: '',
@@ -135,6 +144,11 @@ export function App() {
   const [presenceUsers, setPresenceUsers] = React.useState<ChatPresenceUser[]>([]);
   const [chatMeta, setChatMeta] = React.useState<Record<string, ChatRoomMeta>>({});
   const [alertsOpen, setAlertsOpen] = React.useState(false);
+  const [pushPermission, setPushPermission] = React.useState<NotificationPermissionState>('default');
+  const [unreadChatCount, setUnreadChatCount] = React.useState(0);
+  const [recentAlerts, setRecentAlerts] = React.useState<
+    { id: string; title: string; body: string; time: string; view?: ActiveView }[]
+  >([]);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState('');
   const [cloudNeedsSync, setCloudNeedsSync] = React.useState(false);
@@ -168,6 +182,39 @@ export function App() {
   } | null>(null);
 
   const autoSeededRef = React.useRef(false);
+  const sessionStartedAtRef = React.useRef<number>(Date.now());
+  const seenChatMsgRef = React.useRef<Record<string, number>>({});
+  const seenLogIdsRef = React.useRef<Set<string>>(new Set());
+  const logsPrimedRef = React.useRef(false);
+  const activeViewRef = React.useRef<ActiveView>('devices');
+
+  React.useEffect(() => {
+    activeViewRef.current = activeView;
+    if (activeView === 'chat') {
+      setUnreadChatCount(0);
+    }
+  }, [activeView]);
+
+  React.useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    let active = true;
+    void getNotificationPermissionState().then((state) => {
+      if (active) setPushPermission(state);
+    });
+    void initNotificationEngine((data) => {
+      if (data?.view) {
+        setActiveView(data.view as ActiveView);
+        if (data.view === 'chat') setUnreadChatCount(0);
+      }
+    }).then((fn) => {
+      if (active) cleanup = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      cleanup?.();
+    };
+  }, []);
 
   const [darkMode, setDarkMode] = React.useState(() => {
     if (typeof window === 'undefined') return false;
@@ -198,9 +245,20 @@ export function App() {
         setSelectedIds(new Set());
         setDrawerRecordId(null);
         autoSeededRef.current = false;
+        sessionStartedAtRef.current = Date.now();
+        seenChatMsgRef.current = {};
+        seenLogIdsRef.current = new Set();
+        logsPrimedRef.current = false;
+        setUnreadChatCount(0);
+        setRecentAlerts([]);
         setAuthReady(true);
         return;
       }
+
+      sessionStartedAtRef.current = Date.now();
+      seenChatMsgRef.current = {};
+      seenLogIdsRef.current = new Set();
+      logsPrimedRef.current = false;
 
       setAuthReady(false);
       setAuthError('');
@@ -310,6 +368,100 @@ export function App() {
       unsubChatMeta();
     };
   }, [portalUser, showToast]);
+
+  React.useEffect(() => {
+    if (!portalUser) return;
+    const timer = window.setTimeout(() => {
+      logsPrimedRef.current = true;
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [portalUser]);
+
+  React.useEffect(() => {
+    if (!portalUser) return;
+    let newUnread = 0;
+    for (const [roomId, meta] of Object.entries(chatMeta || {})) {
+      if (!meta || !meta.lastAt) continue;
+      const prevSeen = seenChatMsgRef.current[roomId] || 0;
+      if (meta.lastAt <= sessionStartedAtRef.current) {
+        seenChatMsgRef.current[roomId] = meta.lastAt;
+        continue;
+      }
+      if (meta.lastAt > prevSeen) {
+        seenChatMsgRef.current[roomId] = meta.lastAt;
+        const senderEmail = (meta.lastSenderEmail || '').toLowerCase();
+        if (senderEmail && senderEmail !== portalUser.email.toLowerCase()) {
+          if (activeViewRef.current !== 'chat') newUnread += 1;
+          const title = `Message from ${meta.lastSenderName || 'Team Member'}`;
+          const body = meta.lastMessage || 'Sent a device update in Team Chat';
+          const time = new Date(meta.lastAt).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          setRecentAlerts((prev) => [
+            { id: `${roomId}-${meta.lastAt}`, title, body, time, view: 'chat' },
+            ...prev.slice(0, 9),
+          ]);
+          void dispatchPushNotification({
+            title,
+            body,
+            tag: `chat-${roomId}-${meta.lastAt}`,
+            data: { view: 'chat', roomId },
+          });
+        }
+      }
+    }
+    if (newUnread > 0) {
+      setUnreadChatCount((c) => c + newUnread);
+    }
+  }, [chatMeta, portalUser]);
+
+  React.useEffect(() => {
+    if (!portalUser) return;
+    if (!logsPrimedRef.current) {
+      for (const l of activityLogs) {
+        seenLogIdsRef.current.add(l.id);
+      }
+      if (activityLogs.length > 0) {
+        logsPrimedRef.current = true;
+      }
+      return;
+    }
+
+    for (const l of activityLogs.slice(0, 6)) {
+      if (seenLogIdsRef.current.has(l.id)) continue;
+      seenLogIdsRef.current.add(l.id);
+      if ((l.actorEmail || '').toLowerCase() === portalUser.email.toLowerCase()) continue;
+      if (
+        l.action === 'DEVICE_ACTIVATED' ||
+        l.action === 'DEVICE_CREATED' ||
+        l.action === 'PAYMENT_MARKED_PAID'
+      ) {
+        const title =
+          l.action === 'DEVICE_ACTIVATED'
+            ? 'Device Activated'
+            : l.action === 'PAYMENT_MARKED_PAID'
+              ? 'Payment Settled'
+              : 'New Device Added';
+        const targetRef = l.targetVehicle || l.targetImei || l.targetCustomer || l.targetDealer || '';
+        const body = `${l.actorName}: ${l.summary}${targetRef ? ` (${targetRef})` : ''}`;
+        const time = new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        setRecentAlerts((prev) => [
+          { id: l.id, title, body, time, view: 'logs' },
+          ...prev.slice(0, 9),
+        ]);
+        void dispatchPushNotification({
+          title,
+          body,
+          tag: `log-${l.id}`,
+          data: { view: 'logs' },
+        });
+      }
+    }
+  }, [activityLogs, portalUser]);
 
   const handleSignOut = async () => {
     if (portalUser) {
@@ -754,7 +906,27 @@ export function App() {
     setActiveView(viewId);
     if (viewId === 'ledger') setSelectedLedgerDealer('');
     if (viewId === 'customers') setCustomerDealerFilter('');
+    if (viewId === 'chat') setUnreadChatCount(0);
+    setAlertsOpen(false);
     setMobileMenuOpen(false);
+  };
+
+  const handleEnablePush = async () => {
+    const res = await requestPushPermission();
+    setPushPermission(res);
+    if (res === 'granted') {
+      showToast('Push notifications enabled');
+      await dispatchPushNotification({
+        title: 'ABSTracker Alerts Enabled',
+        body: 'Live Team Chat messages & device activity alerts are now active.',
+        tag: 'abstracker-push-enabled',
+        data: { view: activeView },
+      });
+    } else if (res === 'denied') {
+      showToast('Notifications blocked in browser or device settings', 'err');
+    } else {
+      showToast('Push notifications unsupported in this browser view', 'err');
+    }
   };
 
   if (!authReady) {
@@ -941,6 +1113,11 @@ export function App() {
               </span>
               <MessageSquare className="h-3.5 w-3.5 text-sky-500" />
               <span className="hidden sm:inline">Chat</span>
+              {unreadChatCount > 0 && (
+                <span className="font-mono-num flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                </span>
+              )}
             </button>
 
             {/* Expiry & Work Alerts Bell */}
@@ -950,30 +1127,54 @@ export function App() {
               const dueCnt = !isLimitedWorker
                 ? records.filter((r) => String(r.paymentStatus || '').toLowerCase() === 'due').length
                 : 0;
-              const totalAlerts = expiredCnt + soon30Cnt;
+              const totalAlerts = expiredCnt + soon30Cnt + recentAlerts.length;
               return (
                 <div className="relative">
                   <button
                     type="button"
                     onClick={() => setAlertsOpen((o) => !o)}
                     className="relative rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                    title="Renewal & Payment Alerts"
+                    title="Push Alerts & Fleet Summary"
                   >
                     <Bell className="h-4 w-4" />
                     {totalAlerts > 0 && (
                       <span className="font-mono-num absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
-                        {totalAlerts}
+                        {totalAlerts > 99 ? '99+' : totalAlerts}
                       </span>
                     )}
                   </button>
 
                   {alertsOpen && (
                     <div
-                      className="absolute right-0 z-40 mt-2 w-64 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+                      className="fixed inset-x-3 top-[4.25rem] z-40 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xl sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-2 sm:w-80 dark:border-slate-800 dark:bg-slate-900"
                       onMouseLeave={() => setAlertsOpen(false)}
                     >
-                      <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Alerts Summary
+                      <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-2 dark:border-slate-800 dark:bg-slate-800/70">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          <BellRing
+                            className={`h-3.5 w-3.5 ${
+                              pushPermission === 'granted' ? 'text-emerald-500' : 'text-amber-500'
+                            }`}
+                          />
+                          <span>Push Alerts</span>
+                        </div>
+                        {pushPermission === 'granted' ? (
+                          <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                            Enabled
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleEnablePush()}
+                            className="rounded-lg bg-slate-900 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-slate-800 dark:bg-rose-600"
+                          >
+                            Enable
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Fleet Attention
                       </div>
                       <button
                         type="button"
@@ -1021,6 +1222,44 @@ export function App() {
                             {dueCnt}
                           </span>
                         </button>
+                      )}
+
+                      {recentAlerts.length > 0 && (
+                        <div className="mt-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+                          <div className="mb-1 flex items-center justify-between px-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Live Feed
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setRecentAlerts([])}
+                              className="text-[10px] font-semibold text-sky-600 hover:underline dark:text-sky-400"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                          <div className="max-h-44 space-y-1 overflow-y-auto">
+                            {recentAlerts.map((a) => (
+                              <button
+                                key={a.id}
+                                type="button"
+                                onClick={() => {
+                                  if (a.view) selectView(a.view);
+                                  setAlertsOpen(false);
+                                }}
+                                className="w-full rounded-xl px-2.5 py-1.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="truncate text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                                    {a.title}
+                                  </span>
+                                  <span className="shrink-0 text-[9px] text-slate-400">{a.time}</span>
+                                </div>
+                                <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">{a.body}</p>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       )}
                     </div>
                   )}
@@ -1072,7 +1311,7 @@ export function App() {
         </header>
 
         {/* Main Workspace Body */}
-        <main className="mx-auto w-full max-w-[1520px] flex-1 space-y-4 px-4 py-5 sm:px-6">
+        <main className="mx-auto w-full max-w-[1520px] flex-1 space-y-4 px-3.5 pt-4 pb-24 sm:px-6 sm:py-5 lg:pb-6">
           {seedProgress && (
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-semibold text-sky-800 dark:border-sky-900 dark:bg-sky-950/50 dark:text-sky-300">
               <div className="flex items-center gap-2.5">
@@ -1641,7 +1880,7 @@ export function App() {
 
       {toast && (
         <div
-          className={`fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-lg ${
+          className={`fixed right-4 bottom-24 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-lg lg:right-5 lg:bottom-5 ${
             toast.tone === 'ok'
               ? 'border-emerald-200 bg-white text-emerald-700 dark:border-emerald-900 dark:bg-slate-900 dark:text-emerald-300'
               : 'border-rose-200 bg-white text-rose-700 dark:border-rose-900 dark:bg-slate-900 dark:text-rose-300'
@@ -1651,6 +1890,22 @@ export function App() {
           <span>{toast.text}</span>
         </div>
       )}
+
+      <MobileBottomNav
+        activeView={activeView}
+        onSelectView={selectView}
+        onlineCount={presenceUsers.filter((u) => u.online).length || 1}
+        unreadChatCount={unreadChatCount}
+        isAdmin={isAdmin}
+        isLimitedWorker={isLimitedWorker}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        pushEnabled={pushPermission === 'granted'}
+        onEnablePush={() => void handleEnablePush()}
+        onSignOut={() => void handleSignOut()}
+        userName={portalUser.name}
+        userRole={portalUser.role}
+      />
     </div>
   );
 }

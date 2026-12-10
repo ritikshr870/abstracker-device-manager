@@ -14,10 +14,20 @@ interface StoredSubscriptionMeta {
   email: string;
   name: string;
   role: string;
+  channel?: 'webpush' | 'edge-sync' | 'android-apk';
   deviceLabel: string;
   endpointOrigin: string;
   createdAt: string;
   updatedAt: string;
+}
+
+interface ApkDeviceTokenRecord {
+  id: string;
+  uid: string;
+  email: string;
+  name: string;
+  role: string;
+  createdAt: string;
 }
 
 interface StoredSubscriptionFull {
@@ -213,7 +223,8 @@ async function fanoutWebPush(
   removedExpired: number;
   results: Array<{ id: string; deviceLabel: string; status: number; ok: boolean; error?: string }>;
 }> {
-  if (targets.length === 0) {
+  const webpushTargets = targets.filter((m) => !m.channel || m.channel === 'webpush');
+  if (webpushTargets.length === 0) {
     return { attempted: 0, delivered: 0, removedExpired: 0, results: [] };
   }
 
@@ -223,7 +234,7 @@ async function fanoutWebPush(
   let delivered = 0;
 
   await Promise.allSettled(
-    targets.map(async (meta) => {
+    webpushTargets.map(async (meta) => {
       const full = await env.PUSH_KV.get<StoredSubscriptionFull>(`sub:${meta.id}`, 'json');
       if (!full?.subscription?.endpoint || !full.subscription.keys?.p256dh) {
         expiredIds.add(meta.id);
@@ -323,6 +334,45 @@ export default {
         });
       }
 
+      // 2b. Device-Token OR Bearer Feed Poller (Used by Android WorkManager & Edge Sync fallback)
+      if (request.method === 'GET' && url.pathname === '/api/push/apk-feed') {
+        const authHdr = request.headers.get('Authorization') || '';
+        let feedUserEmail = '';
+        if (authHdr.startsWith('Device ')) {
+          const tok = authHdr.slice(7).trim();
+          const rec = tok ? await env.PUSH_KV.get<ApkDeviceTokenRecord>(`apk_tok:${tok}`, 'json') : null;
+          if (rec?.email) feedUserEmail = rec.email.toLowerCase();
+        } else if (authHdr.startsWith('Bearer ')) {
+          const fb = await verifyFirebaseAuth(request, env);
+          if (fb?.email) feedUserEmail = fb.email;
+        }
+        if (!feedUserEmail) {
+          return jsonResponse(request, { error: 'Unauthorized device token' }, 401);
+        }
+
+        const sinceMs = Number(url.searchParams.get('since') || '0') || 0;
+        const [feed, prefs] = await Promise.all([
+          env.PUSH_KV.get<FeedItem[]>(KV_FEED_RECENT, 'json'),
+          getUserPrefs(env, feedUserEmail),
+        ]);
+
+        const items = (Array.isArray(feed) ? feed : []).filter((item) => {
+          const ts = Date.parse(item.createdAt);
+          if (Number.isNaN(ts) || ts <= sinceMs) return false;
+          if (item.targetEmail && item.targetEmail.toLowerCase() !== feedUserEmail) return false;
+          if (!item.targetEmail && item.actorEmail.toLowerCase() === feedUserEmail && item.category !== 'broadcast') {
+            return false;
+          }
+          return isCategoryEnabled(prefs, item.category);
+        });
+
+        return jsonResponse(request, {
+          ok: true,
+          serverTimeMs: Date.now(),
+          items: items.slice(0, 20),
+        });
+      }
+
       // All remaining /api/push/* routes require verified Firebase token
       const user = await verifyFirebaseAuth(request, env);
       if (!user) {
@@ -384,6 +434,7 @@ export default {
           email: user.email,
           name: (body.userName || user.displayName).slice(0, 64),
           role: (body.userRole || (ROOT_ADMINS.has(user.email) ? 'admin' : 'employee')).slice(0, 24),
+          channel: 'webpush',
           deviceLabel: summarizeDeviceLabel(ua, body.deviceLabel),
           endpointOrigin,
           createdAt: prevMeta?.createdAt || now,
@@ -401,10 +452,93 @@ export default {
         return jsonResponse(request, {
           ok: true,
           id,
+          channel: 'webpush',
           deviceLabel: meta.deviceLabel,
           myDevicesCount: nextIndex.filter((x) => x.email === user.email).length,
           teamDevicesCount: nextIndex.length,
         });
+      }
+
+      // 4b. Register Native Android APK or Edge-Sync Browser Device + Issue Scoped APK Sync Token
+      if (request.method === 'POST' && url.pathname === '/api/push/subscribe-client') {
+        const body = (await request.json().catch(() => ({}))) as {
+          clientId?: string;
+          channel?: 'android-apk' | 'edge-sync';
+          userName?: string;
+          userRole?: string;
+          deviceLabel?: string;
+        };
+
+        const rawId = String(body.clientId || crypto.randomUUID()).trim().slice(0, 96);
+        const channel: 'android-apk' | 'edge-sync' =
+          body.channel === 'android-apk' ? 'android-apk' : 'edge-sync';
+        const id = await hashEndpoint(`${channel}:${user.email}:${rawId}`);
+        const now = new Date().toISOString();
+        const ua = request.headers.get('User-Agent') || '';
+
+        const existingIndex = await getSubsIndex(env);
+        const prevMeta = existingIndex.find((item) => item.id === id);
+
+        const meta: StoredSubscriptionMeta = {
+          id,
+          uid: user.uid,
+          email: user.email,
+          name: (body.userName || user.displayName).slice(0, 64),
+          role: (body.userRole || (ROOT_ADMINS.has(user.email) ? 'admin' : 'employee')).slice(0, 24),
+          channel,
+          deviceLabel: summarizeDeviceLabel(
+            ua,
+            body.deviceLabel || (channel === 'android-apk' ? 'ABSTracker Android App' : undefined)
+          ),
+          endpointOrigin: channel,
+          createdAt: prevMeta?.createdAt || now,
+          updatedAt: now,
+        };
+
+        const nextIndex = [meta, ...existingIndex.filter((item) => item.id !== id)].slice(0, 250);
+        await env.PUSH_KV.put(KV_SUBS_INDEX, JSON.stringify(nextIndex));
+
+        let deviceToken: string | undefined;
+        if (channel === 'android-apk') {
+          const rand = crypto.getRandomValues(new Uint8Array(24));
+          const hex = Array.from(rand).map((b) => b.toString(16).padStart(2, '0')).join('');
+          deviceToken = `apk_${hex}`;
+          const tokRecord: ApkDeviceTokenRecord = {
+            id,
+            uid: user.uid,
+            email: user.email,
+            name: meta.name,
+            role: meta.role,
+            createdAt: now,
+          };
+          await env.PUSH_KV.put(`apk_tok:${deviceToken}`, JSON.stringify(tokRecord), {
+            expirationTtl: 60 * 24 * 3600,
+          });
+        }
+
+        return jsonResponse(request, {
+          ok: true,
+          id,
+          channel,
+          deviceLabel: meta.deviceLabel,
+          deviceToken,
+          myDevicesCount: nextIndex.filter((x) => x.email === user.email).length,
+          teamDevicesCount: nextIndex.length,
+        });
+      }
+
+      // 4c. Revoke APK Sync Token on Sign Out
+      if (request.method === 'POST' && url.pathname === '/api/push/apk-unregister') {
+        const body = (await request.json().catch(() => ({}))) as { deviceToken?: string };
+        if (body.deviceToken) {
+          const tok = await env.PUSH_KV.get<ApkDeviceTokenRecord>(`apk_tok:${body.deviceToken}`, 'json');
+          await env.PUSH_KV.delete(`apk_tok:${body.deviceToken}`);
+          if (tok?.id) {
+            const idx = await getSubsIndex(env);
+            await env.PUSH_KV.put(KV_SUBS_INDEX, JSON.stringify(idx.filter((x) => x.id !== tok.id)));
+          }
+        }
+        return jsonResponse(request, { ok: true });
       }
 
       // 5. Unsubscribe Push Endpoint

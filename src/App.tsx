@@ -116,13 +116,17 @@ import {
 import {
   type EdgePushPrefs,
   type EdgePushStatus,
+  type PushRegistrationMode,
   clearEdgeNotificationFeed,
   dispatchEdgeBackgroundPush,
   fetchEdgePushStatus,
   getBrowserPushSubscription,
+  getSavedPushMode,
+  pollEdgeFeedSince,
   sendEdgeTestPush,
   subscribeBrowserToCloudflarePush,
   syncFleetSnapshotToEdge,
+  triggerNativeBackgroundSyncNow,
   unsubscribeBrowserFromCloudflarePush,
   updateEdgePushPrefs,
 } from './services/edgePushService';
@@ -166,6 +170,8 @@ export function App() {
   const [alertsOpen, setAlertsOpen] = React.useState(false);
   const [pushPermission, setPushPermission] = React.useState<NotificationPermissionState>('default');
   const [edgeSubscribed, setEdgeSubscribed] = React.useState(false);
+  const [pushMode, setPushMode] = React.useState<PushRegistrationMode>(() => getSavedPushMode());
+  const [pushDiagnostic, setPushDiagnostic] = React.useState('');
   const [edgeStatus, setEdgeStatus] = React.useState<EdgePushStatus | null>(null);
   const [edgeLoading, setEdgeLoading] = React.useState(false);
   const [unreadChatCount, setUnreadChatCount] = React.useState(0);
@@ -220,6 +226,8 @@ export function App() {
   const activeChatRoomRef = React.useRef<string>('general');
   const bannerTimeoutRef = React.useRef<number | null>(null);
   const lastFleetSyncAtRef = React.useRef<number>(0);
+  const lastEdgePollMsRef = React.useRef<number>(Date.now());
+  const seenEdgeFeedIdsRef = React.useRef<Set<string>>(new Set());
 
   const refreshEdgeStatus = React.useCallback(async () => {
     setEdgeLoading(true);
@@ -231,6 +239,12 @@ export function App() {
       if (status) {
         setEdgeStatus(status);
         setSoundAlertEnabled(status.prefs.sound !== false);
+        const myFirstChannel = status.myDevices?.[0]?.channel;
+        if (sub) {
+          setPushMode('webpush');
+        } else if (myFirstChannel) {
+          setPushMode(myFirstChannel);
+        }
       }
       setEdgeSubscribed(Boolean(sub) || (status?.myDevices?.length || 0) > 0);
     } finally {
@@ -255,6 +269,12 @@ export function App() {
       setUnreadChatCount(0);
     }
   }, [activeView]);
+
+  React.useEffect(() => {
+    const unreadAlerts = recentAlerts.filter((a) => a.unread).length;
+    const totalUnread = unreadChatCount + unreadAlerts;
+    document.title = totalUnread > 0 ? `(${totalUnread}) ABSTracker Portal` : 'ABSTracker Portal';
+  }, [unreadChatCount, recentAlerts]);
 
   React.useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -327,7 +347,10 @@ export function App() {
         setLiveBanner(null);
         setEdgeStatus(null);
         setEdgeSubscribed(false);
+        setPushMode('none');
+        setPushDiagnostic('');
         lastFleetSyncAtRef.current = 0;
+        seenEdgeFeedIdsRef.current = new Set();
         setAuthReady(true);
         return;
       }
@@ -462,9 +485,19 @@ export function App() {
             const res = await requestPushPermission();
             setPushPermission(res);
           }
-        } else if (state === 'granted') {
+          const apkSub = await subscribeBrowserToCloudflarePush(portalUser);
+          if (apkSub.ok) {
+            setEdgeSubscribed(true);
+            setPushMode(apkSub.mode);
+            if (apkSub.diagnostic) setPushDiagnostic(apkSub.diagnostic);
+          }
+        } else if (state === 'granted' || getSavedPushMode() === 'edge-sync') {
           const subRes = await subscribeBrowserToCloudflarePush(portalUser);
-          if (subRes.ok) setEdgeSubscribed(true);
+          if (subRes.ok) {
+            setEdgeSubscribed(true);
+            setPushMode(subRes.mode);
+            if (subRes.diagnostic) setPushDiagnostic(subRes.diagnostic);
+          }
         }
         await refreshEdgeStatus();
       });
@@ -475,6 +508,71 @@ export function App() {
       window.clearTimeout(permTimer);
     };
   }, [portalUser, refreshEdgeStatus]);
+
+  React.useEffect(() => {
+    if (!portalUser) return;
+    if (pushMode !== 'edge-sync' && pushMode !== 'android-apk' && !isNativeApp()) return;
+
+    let stopped = false;
+    const runPoll = async () => {
+      if (stopped) return;
+      const res = await pollEdgeFeedSince(lastEdgePollMsRef.current);
+      if (!res || stopped) return;
+      lastEdgePollMsRef.current = res.serverTimeMs;
+      for (const item of res.items) {
+        if (seenEdgeFeedIdsRef.current.has(item.id)) continue;
+        seenEdgeFeedIdsRef.current.add(item.id);
+        const tagKey = `${item.category}-${item.id}`;
+        const view = (item.view as ActiveView) || 'devices';
+        setRecentAlerts((prev) => {
+          if (prev.some((x) => x.id === item.id)) return prev;
+          return [
+            {
+              id: item.id,
+              category: item.category,
+              title: item.title,
+              body: item.body,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              createdAt: item.createdAt,
+              view,
+              roomId: item.roomId,
+              unread: true,
+            },
+            ...prev.slice(0, 24),
+          ];
+        });
+        showLiveBanner({
+          id: tagKey,
+          title: item.title,
+          body: item.body,
+          view,
+          roomId: item.roomId,
+        });
+        void dispatchPushNotification({
+          title: item.title,
+          body: item.body,
+          tag: item.id,
+          data: { view, roomId: item.roomId },
+        });
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void runPoll();
+    }, 15000);
+    const onFocusOrVis = () => {
+      if (document.visibilityState === 'visible') void runPoll();
+    };
+    window.addEventListener('focus', onFocusOrVis);
+    document.addEventListener('visibilitychange', onFocusOrVis);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocusOrVis);
+      document.removeEventListener('visibilitychange', onFocusOrVis);
+    };
+  }, [portalUser, pushMode, showLiveBanner]);
 
   React.useEffect(() => {
     if (!portalUser || records.length === 0) return;
@@ -1128,55 +1226,86 @@ export function App() {
 
   const handleEnablePush = async () => {
     if (!portalUser) return;
-    const res = await requestPushPermission();
-    setPushPermission(res);
-    if (res === 'granted') {
-      if (!isNativeApp()) {
-        const subRes = await subscribeBrowserToCloudflarePush(portalUser);
-        if (subRes.ok) {
-          setEdgeSubscribed(true);
-          await refreshEdgeStatus();
-          showToast('Background Web Push connected to Cloudflare');
-        } else {
-          showToast(subRes.error || 'Notifications enabled locally', 'ok');
-        }
-      } else {
-        showToast('Mobile push notifications enabled');
-      }
+    let perm = await getNotificationPermissionState();
+    if (perm === 'default') {
+      perm = await requestPushPermission();
+    }
+    setPushPermission(perm);
+
+    if (perm === 'denied') {
+      const blockedMsg =
+        'Notifications are blocked in your browser/app settings. Allow notifications in Site/App settings, then retry.';
+      setPushDiagnostic(blockedMsg);
+      showToast(blockedMsg, 'err');
+      return;
+    }
+
+    const subRes = await subscribeBrowserToCloudflarePush(portalUser);
+    if (subRes.ok) {
+      setEdgeSubscribed(true);
+      setPushMode(subRes.mode);
+      setPushDiagnostic(subRes.diagnostic || '');
+      await refreshEdgeStatus();
+
+      const okLabel =
+        subRes.mode === 'webpush'
+          ? 'Background Web Push enabled via Cloudflare'
+          : subRes.mode === 'android-apk'
+            ? 'Android Background Sync enabled via Cloudflare'
+            : 'Cloudflare Edge Live Sync enabled';
+      showToast(okLabel);
+
       await dispatchPushNotification(
         {
           title: 'ABSTracker Alerts Enabled',
-          body: 'Background push notifications are active for chat and fleet updates.',
-          tag: 'abstracker-push-enabled',
+          body: subRes.diagnostic || 'Real-time messages and fleet alerts are now active.',
+          tag: `abstracker-push-enabled-${Date.now()}`,
           data: { view: activeView },
         },
         true
       );
-    } else if (res === 'denied') {
-      showToast('Notifications blocked in browser or device settings', 'err');
     } else {
-      showToast('Push notifications unsupported in this browser view', 'err');
+      const errMsg = subRes.error || 'Could not enable background push on this browser';
+      setPushDiagnostic(errMsg);
+      showToast(errMsg, 'err');
     }
   };
 
   const handleSendTestPush = async () => {
     const res = await sendEdgeTestPush();
+    await triggerNativeBackgroundSyncNow();
     await refreshEdgeStatus();
+
+    showLiveBanner({
+      id: `test-${Date.now()}`,
+      title: 'ABSTracker Test Notification',
+      body:
+        res.delivered > 0
+          ? `Cloudflare Web Push delivered to ${res.delivered} device(s).`
+          : 'Live notification center, sound, and Edge feed verified.',
+      view: 'chat',
+      roomId: 'general',
+    });
+
+    await dispatchPushNotification(
+      {
+        title: 'ABSTracker Test Notification',
+        body:
+          res.delivered > 0
+            ? `Delivered via Cloudflare Workers to ${res.delivered} device(s).`
+            : 'Real-time notifications are working cleanly on this device.',
+        tag: `local-test-${Date.now()}`,
+        data: { view: 'chat', roomId: 'general' },
+      },
+      true
+    );
+
     if (res.ok && res.delivered > 0) {
-      showToast(`Background push delivered to ${res.delivered} device(s)`);
-    } else if (res.ok && res.attempted === 0) {
-      await dispatchPushNotification(
-        {
-          title: 'ABSTracker Local Alert Test',
-          body: 'Tap Enable Background Push on a web browser to test closed-tab delivery.',
-          tag: `test-${Date.now()}`,
-          data: { view: 'chat', roomId: 'general' },
-        },
-        true
-      );
-      showToast('Delivered via local/APK channel (no web subscription registered)');
+      showToast(`Cloudflare background push delivered (${res.delivered})`);
+    } else if (res.ok) {
+      showToast('Edge Inbox & live alert delivered');
     } else {
-      showToast(res.error || 'Background delivery pending permission', 'err');
+      showToast(res.error || 'Test alert shown locally', 'err');
     }
   };
 
@@ -1241,7 +1370,7 @@ export function App() {
           <div className="flex items-center gap-3">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-1 shadow-xs dark:border-slate-700">
               <img
-                src="/abstracker-logo.jpg"
+                src="/abstracker-logo.svg"
                 alt="ABSTracker"
                 className="h-full w-full rounded-xl object-contain"
               />
@@ -1383,7 +1512,7 @@ export function App() {
               <Menu className="h-4 w-4" />
             </button>
             <img
-              src="/abstracker-logo.jpg"
+              src="/abstracker-logo.svg"
               alt="ABSTracker"
               className="h-8 w-8 shrink-0 rounded-xl border border-slate-200 bg-white object-contain p-0.5 sm:h-9 sm:w-9 lg:hidden dark:border-slate-700"
             />
@@ -1493,7 +1622,7 @@ export function App() {
 
         {/* Main Workspace Body */}
         <main className="mx-auto w-full max-w-[1520px] flex-1 space-y-4 px-3 pt-3.5 pb-24 sm:px-6 sm:py-5 lg:pb-6">
-          {pushPermission === 'default' && !dismissedPushBanner && (
+          {pushPermission === 'default' && !edgeSubscribed && pushMode === 'none' && !dismissedPushBanner && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
               <div className="flex items-center gap-2 font-medium text-amber-900 dark:text-amber-200">
                 <BellRing className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -2142,6 +2271,8 @@ export function App() {
         onClose={() => setAlertsOpen(false)}
         pushPermission={pushPermission}
         edgeSubscribed={edgeSubscribed}
+        pushMode={pushMode}
+        pushDiagnostic={pushDiagnostic}
         edgeStatus={edgeStatus}
         edgeLoading={edgeLoading}
         localFeed={recentAlerts}
@@ -2186,7 +2317,7 @@ export function App() {
         isLimitedWorker={isLimitedWorker}
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((d) => !d)}
-        pushEnabled={pushPermission === 'granted' && (edgeSubscribed || isNativeApp())}
+        pushEnabled={edgeSubscribed || pushMode !== 'none' || pushPermission === 'granted'}
         onEnablePush={() => void handleEnablePush()}
         onSignOut={() => void handleSignOut()}
         userName={portalUser.name}

@@ -1,5 +1,6 @@
 package com.abstracker.portal;
 
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -11,11 +12,13 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(AbsEdgePushPlugin.class);
         super.onCreate(savedInstanceState);
 
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -42,6 +45,14 @@ public class MainActivity extends BridgeActivity {
         }
 
         applyFullscreenMode();
+        dispatchNotificationIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        dispatchNotificationIntent(intent);
     }
 
     @Override
@@ -55,6 +66,30 @@ public class MainActivity extends BridgeActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             applyFullscreenMode();
+        }
+    }
+
+    private void dispatchNotificationIntent(Intent intent) {
+        if (intent == null) return;
+        String view = intent.getStringExtra("notifView");
+        if (view == null || view.isEmpty()) return;
+        String roomId = intent.getStringExtra("notifRoom");
+        intent.removeExtra("notifView");
+        intent.removeExtra("notifRoom");
+        AbsEdgePushPlugin.storePendingNavigation(this, view, roomId);
+        if (bridge == null) return;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("view", view);
+            if (roomId != null && !roomId.isEmpty()) {
+                payload.put("roomId", roomId);
+            }
+            bridge.eval(
+                "window.dispatchEvent(new CustomEvent('abstrackerNotifNav',{detail:" + payload.toString() + "}))",
+                null
+            );
+        } catch (Exception ignored) {
+            // Pending navigation already saved safely in SharedPreferences
         }
     }
 

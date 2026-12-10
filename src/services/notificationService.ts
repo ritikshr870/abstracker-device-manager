@@ -1,6 +1,12 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { StatusBar } from '@capacitor/status-bar';
+
+interface AbsEdgeNavPlugin {
+  consumePendingNavigation(): Promise<{ view?: string; roomId?: string }>;
+}
+
+const AbsEdgeNav = registerPlugin<AbsEdgeNavPlugin>('AbsEdgePush');
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
@@ -122,6 +128,23 @@ export async function initNotificationEngine(
       cleanups.push(() => {
         void handle.remove();
       });
+
+      const onNativeNav = (ev: Event) => {
+        const detail = (ev as CustomEvent<{ view?: string; roomId?: string }>).detail;
+        if (detail?.view) onNotificationClick(detail);
+      };
+      window.addEventListener('abstrackerNotifNav', onNativeNav);
+      cleanups.push(() => {
+        window.removeEventListener('abstrackerNotifNav', onNativeNav);
+      });
+
+      const pending = await AbsEdgeNav.consumePendingNavigation().catch(() => null);
+      if (pending?.view) {
+        onNotificationClick({
+          view: pending.view,
+          roomId: pending.roomId || undefined,
+        });
+      }
     } catch {
       // Ignore native setup errors
     }

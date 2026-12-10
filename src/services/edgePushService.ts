@@ -1,11 +1,23 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { auth } from '../lib/firebase';
 import type { PortalUser, SimRecord } from '../types/sim';
 import { getExpiryHealth } from '../utils/simHelpers';
 
 const PROD_EDGE_ORIGIN = 'https://abstracker-device-manager.abstracker0.workers.dev';
+const CLIENT_ID_KEY = 'abstracker-push-client-id';
+const APK_TOKEN_KEY = 'abstracker-apk-device-token';
+const PUSH_MODE_KEY = 'abstracker-push-mode';
 
 export type EdgePushCategory = 'chat' | 'devices' | 'payments' | 'expiry' | 'broadcast';
+export type PushRegistrationMode = 'webpush' | 'edge-sync' | 'android-apk' | 'none';
+
+interface AbsEdgePushPlugin {
+  saveConfig(opts: { edgeUrl: string; deviceToken: string; lastSeenMs: number }): Promise<{ ok: boolean }>;
+  clearConfig(): Promise<{ ok: boolean }>;
+  triggerSyncNow(): Promise<{ ok: boolean }>;
+}
+
+const AbsEdgePush = registerPlugin<AbsEdgePushPlugin>('AbsEdgePush');
 
 export interface EdgePushPrefs {
   chat: boolean;
@@ -23,6 +35,7 @@ export interface EdgeSubscribedDevice {
   email: string;
   name: string;
   role: string;
+  channel?: 'webpush' | 'edge-sync' | 'android-apk';
   deviceLabel: string;
   endpointOrigin: string;
   createdAt: string;
@@ -79,6 +92,25 @@ export function getPushApiBase(): string {
   return PROD_EDGE_ORIGIN;
 }
 
+function getOrCreateClientId(): string {
+  if (typeof window === 'undefined') return 'server';
+  let id = localStorage.getItem(CLIENT_ID_KEY);
+  if (!id) {
+    id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(CLIENT_ID_KEY, id);
+  }
+  return id;
+}
+
+export function getSavedPushMode(): PushRegistrationMode {
+  if (typeof window === 'undefined') return 'none';
+  const saved = localStorage.getItem(PUSH_MODE_KEY);
+  if (saved === 'webpush' || saved === 'edge-sync' || saved === 'android-apk') return saved;
+  return 'none';
+}
+
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -106,14 +138,69 @@ export function isWebPushSupported(): boolean {
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
 
+async function waitForServiceWorkerReady(timeoutMs = 6000): Promise<ServiceWorkerRegistration> {
+  let reg = await navigator.serviceWorker.getRegistration('/');
+  if (!reg) {
+    reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  }
+  await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<never>((_, reject) =>
+      window.setTimeout(() => reject(new Error('Service Worker activation timed out')), timeoutMs)
+    ),
+  ]);
+  return (await navigator.serviceWorker.getRegistration('/')) || reg;
+}
+
 export async function getBrowserPushSubscription(): Promise<PushSubscription | null> {
   if (!isWebPushSupported()) return null;
   try {
-    const reg = await navigator.serviceWorker.ready;
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    if (!reg) return null;
     return await reg.pushManager.getSubscription();
   } catch {
     return null;
   }
+}
+
+async function registerClientSyncFallback(
+  user: PortalUser,
+  headers: Record<string, string>,
+  channel: 'android-apk' | 'edge-sync'
+): Promise<{
+  ok: boolean;
+  deviceToken?: string;
+  myDevicesCount?: number;
+  teamDevicesCount?: number;
+  error?: string;
+}> {
+  const base = getPushApiBase();
+  const res = await fetch(`${base}/api/push/subscribe-client`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      clientId: getOrCreateClientId(),
+      channel,
+      userName: user.name,
+      userRole: user.role,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    deviceToken?: string;
+    myDevicesCount?: number;
+    teamDevicesCount?: number;
+  };
+  if (!res.ok || !data.ok) {
+    return { ok: false, error: data.error || `HTTP ${res.status}` };
+  }
+  return {
+    ok: true,
+    deviceToken: data.deviceToken,
+    myDevicesCount: data.myDevicesCount,
+    teamDevicesCount: data.teamDevicesCount,
+  };
 }
 
 export async function subscribeBrowserToCloudflarePush(
@@ -121,86 +208,188 @@ export async function subscribeBrowserToCloudflarePush(
 ): Promise<{
   ok: boolean;
   subscribed: boolean;
+  mode: PushRegistrationMode;
+  diagnostic?: string;
   myDevicesCount?: number;
   teamDevicesCount?: number;
   error?: string;
 }> {
-  if (!isWebPushSupported()) {
-    return { ok: false, subscribed: false, error: 'Web Push requires browser Service Worker support' };
-  }
-
   try {
     const headers = await getBearerHeaders(true);
-    if (!headers) return { ok: false, subscribed: false, error: 'Sign in required' };
+    if (!headers) {
+      return { ok: false, subscribed: false, mode: 'none', error: 'Sign in required first.' };
+    }
+
+    // 1. Native Android APK Path: Issue scoped device token + configure WorkManager background sync
+    if (Capacitor.isNativePlatform()) {
+      const apkRes = await registerClientSyncFallback(user, headers, 'android-apk');
+      if (!apkRes.ok) {
+        return {
+          ok: false,
+          subscribed: false,
+          mode: 'none',
+          error: apkRes.error || 'Could not register Android device with Cloudflare Edge',
+        };
+      }
+      if (apkRes.deviceToken) {
+        localStorage.setItem(APK_TOKEN_KEY, apkRes.deviceToken);
+        await AbsEdgePush.saveConfig({
+          edgeUrl: PROD_EDGE_ORIGIN,
+          deviceToken: apkRes.deviceToken,
+          lastSeenMs: Date.now(),
+        }).catch(() => {});
+      }
+      localStorage.setItem(PUSH_MODE_KEY, 'android-apk');
+      return {
+        ok: true,
+        subscribed: true,
+        mode: 'android-apk',
+        diagnostic: 'Android native background WorkManager & live alerts synced to Cloudflare Edge.',
+        myDevicesCount: apkRes.myDevicesCount,
+        teamDevicesCount: apkRes.teamDevicesCount,
+      };
+    }
+
+    // 2. Web Browser VAPID Web Push Path
+    if (!isWebPushSupported()) {
+      const syncRes = await registerClientSyncFallback(user, headers, 'edge-sync');
+      if (!syncRes.ok) {
+        return {
+          ok: false,
+          subscribed: false,
+          mode: 'none',
+          error: syncRes.error || 'Push API not supported in this browser.',
+        };
+      }
+      localStorage.setItem(PUSH_MODE_KEY, 'edge-sync');
+      return {
+        ok: true,
+        subscribed: true,
+        mode: 'edge-sync',
+        diagnostic: 'Live Cloudflare Edge Sync active (browser lacks Web PushManager).',
+        myDevicesCount: syncRes.myDevicesCount,
+        teamDevicesCount: syncRes.teamDevicesCount,
+      };
+    }
+
+    if (Notification.permission === 'denied') {
+      return {
+        ok: false,
+        subscribed: false,
+        mode: 'none',
+        error: 'Browser notification permission is Blocked. Open Site Settings in the address bar and set Notifications to Allow.',
+      };
+    }
 
     const base = getPushApiBase();
-    const keyRes = await fetch(`${base}/api/push/vapid-public-key`);
-    if (!keyRes.ok) {
-      throw new Error(`Failed to fetch VAPID public key (${keyRes.status})`);
-    }
-    const { publicKey } = (await keyRes.json()) as { publicKey?: string };
-    if (!publicKey) throw new Error('Missing VAPID public key from Edge Worker');
+    try {
+      const keyRes = await fetch(`${base}/api/push/vapid-public-key`);
+      if (!keyRes.ok) {
+        throw new Error(`Failed to load VAPID public key (${keyRes.status})`);
+      }
+      const { publicKey } = (await keyRes.json()) as { publicKey?: string };
+      if (!publicKey) throw new Error('Missing VAPID public key from Cloudflare Worker');
 
-    const reg =
-      (await navigator.serviceWorker.getRegistration('/sw.js')) ||
-      (await navigator.serviceWorker.register('/sw.js'));
-    await navigator.serviceWorker.ready;
+      const reg = await waitForServiceWorkerReady(6000);
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        });
+      }
 
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      const subJson = sub.toJSON();
+      if (!subJson.endpoint || !subJson.keys?.p256dh || !subJson.keys?.auth) {
+        throw new Error('Browser PushManager did not return valid encryption keys');
+      }
+
+      const saveRes = await fetch(`${base}/api/push/subscribe`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          subscription: subJson,
+          userName: user.name,
+          userRole: user.role,
+        }),
       });
+
+      const data = (await saveRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        myDevicesCount?: number;
+        teamDevicesCount?: number;
+      };
+
+      if (!saveRes.ok || !data.ok) {
+        throw new Error(data.error || `Subscription rejected (${saveRes.status})`);
+      }
+
+      localStorage.setItem(PUSH_MODE_KEY, 'webpush');
+      return {
+        ok: true,
+        subscribed: true,
+        mode: 'webpush',
+        diagnostic: 'Closed-tab Cloudflare Web Push (VAPID) is active on this browser.',
+        myDevicesCount: data.myDevicesCount,
+        teamDevicesCount: data.teamDevicesCount,
+      };
+    } catch (webPushErr) {
+      // Browser/WebView rejected Google/Mozilla Push Service (common in Brave default, Incognito, or embedded preview panes):
+      // seamlessly fall back to Cloudflare Edge Live Sync so notifications still work reliably.
+      const reason =
+        webPushErr instanceof Error ? webPushErr.message : 'Browser push service unavailable';
+      const syncRes = await registerClientSyncFallback(user, headers, 'edge-sync');
+      if (syncRes.ok) {
+        localStorage.setItem(PUSH_MODE_KEY, 'edge-sync');
+        return {
+          ok: true,
+          subscribed: true,
+          mode: 'edge-sync',
+          diagnostic: `Edge Live Sync active (${reason}). For closed-tab push, open the HTTPS portal in standard Chrome/Edge.`,
+          myDevicesCount: syncRes.myDevicesCount,
+          teamDevicesCount: syncRes.teamDevicesCount,
+        };
+      }
+      return {
+        ok: false,
+        subscribed: false,
+        mode: 'none',
+        error: reason,
+      };
     }
-
-    const subJson = sub.toJSON();
-    if (!subJson.endpoint || !subJson.keys?.p256dh || !subJson.keys?.auth) {
-      throw new Error('Browser did not return valid encryption keys');
-    }
-
-    const saveRes = await fetch(`${base}/api/push/subscribe`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        subscription: subJson,
-        userName: user.name,
-        userRole: user.role,
-      }),
-    });
-
-    const data = (await saveRes.json().catch(() => ({}))) as {
-      ok?: boolean;
-      error?: string;
-      myDevicesCount?: number;
-      teamDevicesCount?: number;
-    };
-
-    if (!saveRes.ok || !data.ok) {
-      throw new Error(data.error || `Subscription failed (${saveRes.status})`);
-    }
-
-    return {
-      ok: true,
-      subscribed: true,
-      myDevicesCount: data.myDevicesCount,
-      teamDevicesCount: data.teamDevicesCount,
-    };
   } catch (err) {
     return {
       ok: false,
       subscribed: false,
-      error: err instanceof Error ? err.message : 'Unable to register background push',
+      mode: 'none',
+      error: err instanceof Error ? err.message : 'Unable to enable background notifications',
     };
   }
 }
 
 export async function unsubscribeBrowserFromCloudflarePush(): Promise<void> {
-  if (!isWebPushSupported()) return;
   try {
+    const headers = await getBearerHeaders(true);
+    if (Capacitor.isNativePlatform()) {
+      const apkTok = localStorage.getItem(APK_TOKEN_KEY);
+      if (apkTok && headers) {
+        await fetch(`${getPushApiBase()}/api/push/apk-unregister`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ deviceToken: apkTok }),
+        }).catch(() => {});
+      }
+      localStorage.removeItem(APK_TOKEN_KEY);
+      localStorage.removeItem(PUSH_MODE_KEY);
+      await AbsEdgePush.clearConfig().catch(() => {});
+      return;
+    }
+
+    localStorage.removeItem(PUSH_MODE_KEY);
+    if (!isWebPushSupported()) return;
     const sub = await getBrowserPushSubscription();
     if (!sub) return;
-    const headers = await getBearerHeaders(true);
     if (headers) {
       await fetch(`${getPushApiBase()}/api/push/unsubscribe`, {
         method: 'POST',
@@ -214,6 +403,11 @@ export async function unsubscribeBrowserFromCloudflarePush(): Promise<void> {
   }
 }
 
+export async function triggerNativeBackgroundSyncNow(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  await AbsEdgePush.triggerSyncNow().catch(() => {});
+}
+
 export async function fetchEdgePushStatus(): Promise<EdgePushStatus | null> {
   try {
     const headers = await getBearerHeaders(false);
@@ -221,6 +415,29 @@ export async function fetchEdgePushStatus(): Promise<EdgePushStatus | null> {
     const res = await fetch(`${getPushApiBase()}/api/push/status`, { headers });
     if (!res.ok) return null;
     return (await res.json()) as EdgePushStatus;
+  } catch {
+    return null;
+  }
+}
+
+export async function pollEdgeFeedSince(
+  sinceMs: number
+): Promise<{ serverTimeMs: number; items: EdgeFeedItem[] } | null> {
+  try {
+    const headers = await getBearerHeaders(false);
+    if (!headers) return null;
+    const res = await fetch(`${getPushApiBase()}/api/push/apk-feed?since=${sinceMs}`, { headers });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      ok?: boolean;
+      serverTimeMs?: number;
+      items?: EdgeFeedItem[];
+    };
+    if (!data.ok) return null;
+    return {
+      serverTimeMs: data.serverTimeMs || Date.now(),
+      items: Array.isArray(data.items) ? data.items : [],
+    };
   } catch {
     return null;
   }

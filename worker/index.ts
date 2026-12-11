@@ -93,7 +93,10 @@ const ROOT_ADMINS = new Set(['abstracker@gmail.com', 'shrdevlopers@gmail.com']);
 function isOriginAllowed(origin: string | null): string | null {
   if (!origin) return null;
   if (
+    origin === 'https://device-management.abstracker.in' ||
     origin === 'https://abstracker-device-manager.abstracker0.workers.dev' ||
+    /^https:\/\/([a-z0-9-]+\.)?abstracker\.in$/.test(origin) ||
+    /^https:\/\/([a-z0-9-]+\.)?workers\.dev$/.test(origin) ||
     origin === 'https://localhost' ||
     origin === 'capacitor://localhost' ||
     origin === 'ionic://localhost' ||
@@ -1229,7 +1232,7 @@ export default {
           deliveredCount: result.delivered,
         };
         const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
-        await hub
+        const hubRes = await hub
           .fetch(
             new Request('https://hub/broadcast', {
               method: 'POST',
@@ -1237,11 +1240,13 @@ export default {
               body: JSON.stringify(testFeed),
             })
           )
-          .catch(() => {});
+          .then((r) => r.json() as Promise<{ sent?: number }>)
+          .catch(() => ({ sent: 0 }));
 
         return jsonResponse(request, {
           ok: true,
           ...result,
+          wsSent: hubRes.sent || 0,
         });
       }
 

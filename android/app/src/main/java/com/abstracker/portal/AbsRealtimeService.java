@@ -120,8 +120,38 @@ public class AbsRealtimeService extends Service {
 
         if (!isSocketOpen) {
             connectSocket();
+        } else {
+            catchUpMissedAlerts();
         }
+        scheduleDozeHeartbeat(this);
         return START_STICKY;
+    }
+
+    public static void scheduleDozeHeartbeat(Context ctx) {
+        if (ctx == null) return;
+        SharedPreferences prefs =
+            ctx.getSharedPreferences(EdgeSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+        String token = prefs.getString(EdgeSyncWorker.KEY_DEVICE_TOKEN, "");
+        if (token == null || token.isEmpty()) return;
+        try {
+            Intent hb = new Intent(ctx, BootReceiver.class);
+            hb.setAction(ACTION_RESTART_REALTIME);
+            PendingIntent pi = PendingIntent.getBroadcast(
+                ctx,
+                4042,
+                hb,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                am.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + 240_000L,
+                    pi
+                );
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @Override

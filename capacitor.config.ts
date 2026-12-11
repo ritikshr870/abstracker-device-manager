@@ -7,6 +7,9 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: 'https',
     allowNavigation: [
+      'device-management.abstracker.in',
+      '*.abstracker.in',
+      'abstracker-device-manager.abstracker0.workers.dev',
       'abstracker-devices.firebaseapp.com',
       'abstracker-devices-default-rtdb.firebaseio.com',
       '*.googleapis.com',

@@ -3,7 +3,7 @@ import { auth } from '../lib/firebase';
 import type { PortalUser, SimRecord } from '../types/sim';
 import { getExpiryHealth } from '../utils/simHelpers';
 
-const PROD_EDGE_ORIGIN = 'https://abstracker-device-manager.abstracker0.workers.dev';
+const PROD_EDGE_ORIGIN = 'https://device-management.abstracker.in';
 const CLIENT_ID_KEY = 'abstracker-push-client-id';
 const APK_TOKEN_KEY = 'abstracker-apk-device-token';
 const PUSH_MODE_KEY = 'abstracker-push-mode';
@@ -137,7 +137,10 @@ export function getPushApiBase(): string {
   if (typeof window === 'undefined') return PROD_EDGE_ORIGIN;
   if (Capacitor.isNativePlatform()) return PROD_EDGE_ORIGIN;
   const host = window.location.hostname;
-  if (host.endsWith('.workers.dev')) return '';
+  if (host.endsWith('.workers.dev') || host.endsWith('.abstracker.in')) return '';
+  if (window.location.protocol === 'https:' && !/^localhost$|^127\.0\.0\.1$/.test(host)) {
+    return '';
+  }
   return PROD_EDGE_ORIGIN;
 }
 
@@ -671,6 +674,7 @@ export async function sendEdgeTestPush(): Promise<{
   ok: boolean;
   attempted: number;
   delivered: number;
+  wsSent?: number;
   results?: Array<{ id: string; deviceLabel: string; status: number; ok: boolean; error?: string }>;
   error?: string;
 }> {
@@ -685,6 +689,7 @@ export async function sendEdgeTestPush(): Promise<{
       ok?: boolean;
       attempted?: number;
       delivered?: number;
+      wsSent?: number;
       results?: Array<{ id: string; deviceLabel: string; status: number; ok: boolean; error?: string }>;
       error?: string;
     };
@@ -700,6 +705,7 @@ export async function sendEdgeTestPush(): Promise<{
       ok: true,
       attempted: data.attempted || 0,
       delivered: data.delivered || 0,
+      wsSent: data.wsSent || 0,
       results: data.results || [],
     };
   } catch (err) {

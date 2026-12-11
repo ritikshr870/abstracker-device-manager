@@ -26,6 +26,7 @@ public class BootReceiver extends BroadcastReceiver {
         if (token == null || token.isEmpty()) return;
 
         AbsEdgePushPlugin.enqueueWatchdog(context);
+        AbsRealtimeService.scheduleDozeHeartbeat(context);
         try {
             ContextCompat.startForegroundService(
                 context,
@@ -33,6 +34,18 @@ public class BootReceiver extends BroadcastReceiver {
             );
         } catch (Exception ignored) {
             // WorkManager watchdog recovers cleanly if OEM blocks background FGS start
+            androidx.work.Constraints constraints = new androidx.work.Constraints.Builder()
+                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+                .build();
+            androidx.work.OneTimeWorkRequest catchUp =
+                new androidx.work.OneTimeWorkRequest.Builder(EdgeSyncWorker.class)
+                    .setConstraints(constraints)
+                    .build();
+            androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+                "abs_doze_catchup",
+                androidx.work.ExistingWorkPolicy.REPLACE,
+                catchUp
+            );
         }
     }
 }

@@ -530,6 +530,9 @@ export function App() {
   React.useEffect(() => {
     if (!portalUser) return;
     let cleanupGesture: (() => void) | null = null;
+    let retryTimer: number | null = null;
+    let subscribedOnce = false;
+
     const autoSetupPush = async (promptUserIfDefault: boolean) => {
       let state = await getNotificationPermissionState();
       if (state === 'default' && promptUserIfDefault) {
@@ -540,7 +543,13 @@ export function App() {
       // Register device + start Android Foreground WebSocket Service FIRST while in foreground
       const subRes = await subscribeBrowserToCloudflarePush(portalUser);
       if (subRes.ok) {
+        subscribedOnce = true;
         setPushMode(subRes.mode);
+      } else if (!retryTimer) {
+        retryTimer = window.setTimeout(() => {
+          retryTimer = null;
+          if (!subscribedOnce) void autoSetupPush(false);
+        }, 6000);
       }
       await refreshEdgeStatus();
 
@@ -552,6 +561,11 @@ export function App() {
 
       return state;
     };
+
+    const onOnlineRetry = () => {
+      if (!subscribedOnce) void autoSetupPush(false);
+    };
+    window.addEventListener('online', onOnlineRetry);
 
     const permTimer = window.setTimeout(() => {
       void autoSetupPush(true).then((state) => {
@@ -568,6 +582,8 @@ export function App() {
     }, 350);
     return () => {
       window.clearTimeout(permTimer);
+      if (retryTimer) window.clearTimeout(retryTimer);
+      window.removeEventListener('online', onOnlineRetry);
       cleanupGesture?.();
     };
   }, [portalUser, refreshEdgeStatus]);
@@ -1441,12 +1457,13 @@ export function App() {
     await triggerNativeBackgroundSyncNow();
     await refreshEdgeStatus();
 
+    const totalLive = res.delivered + (res.wsSent || 0);
     showLiveBanner({
       id: `test-${Date.now()}`,
       title: 'ABSTracker Test Notification',
       body:
-        res.delivered > 0
-          ? `Cloudflare Web Push delivered to ${res.delivered} device(s).`
+        totalLive > 0
+          ? `Cloudflare pushed to ${res.delivered} WebPush + ${res.wsSent || 0} live socket(s).`
           : 'Live notification center, sound, and Edge feed verified.',
       view: 'chat',
       roomId: 'general',
@@ -1456,8 +1473,8 @@ export function App() {
       {
         title: 'ABSTracker Test Notification',
         body:
-          res.delivered > 0
-            ? `Delivered via Cloudflare Workers to ${res.delivered} device(s).`
+          totalLive > 0
+            ? `Delivered via Cloudflare to ${totalLive} active endpoint(s).`
             : 'Real-time notifications are working cleanly on this device.',
         tag: `local-test-${Date.now()}`,
         data: { view: 'chat', roomId: 'general' },
@@ -1465,8 +1482,8 @@ export function App() {
       true
     );
 
-    if (res.ok && res.delivered > 0) {
-      showToast(`Cloudflare background push delivered (${res.delivered})`);
+    if (res.ok && totalLive > 0) {
+      showToast(`Push delivered (${res.delivered} WebPush, ${res.wsSent || 0} Live Socket)`);
     } else if (res.ok) {
       showToast('Instant Edge & device test notification sent');
     } else {

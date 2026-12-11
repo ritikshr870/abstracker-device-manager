@@ -54,12 +54,7 @@ public class EdgeSyncWorker extends Worker {
         }
 
         // Keep realtime foreground socket alive whenever watchdog runs
-        try {
-            Intent svc = new Intent(ctx, AbsRealtimeService.class);
-            ContextCompat.startForegroundService(ctx, svc);
-        } catch (Exception ignored) {
-            // OS may disallow background FGS start until battery exemption is granted
-        }
+        AbsEdgePushPlugin.ensureServiceRunning(ctx);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
@@ -116,7 +111,7 @@ public class EdgeSyncWorker extends Worker {
                 }
             }
 
-            prefs.edit().putLong(KEY_LAST_SEEN_MS, serverTimeMs).apply();
+            prefs.edit().putLong(KEY_LAST_SEEN_MS, Math.max(lastSeenMs, serverTimeMs)).apply();
             return Result.success();
         } catch (Exception ex) {
             return Result.retry();

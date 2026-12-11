@@ -1,9 +1,11 @@
 package com.abstracker.portal;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -41,6 +43,22 @@ public class AbsEdgePushPlugin extends Plugin {
             .apply();
     }
 
+    public static void ensureServiceRunning(Context ctx) {
+        if (ctx == null) return;
+        SharedPreferences prefs =
+            ctx.getSharedPreferences(EdgeSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+        String edgeUrl = prefs.getString(EdgeSyncWorker.KEY_EDGE_URL, "");
+        String token = prefs.getString(EdgeSyncWorker.KEY_DEVICE_TOKEN, "");
+        if (edgeUrl == null || edgeUrl.isEmpty() || token == null || token.isEmpty()) return;
+        if (!hasNotificationPermission(ctx)) return;
+
+        try {
+            ContextCompat.startForegroundService(ctx, new Intent(ctx, AbsRealtimeService.class));
+        } catch (Exception ignored) {
+        }
+        enqueueWatchdog(ctx);
+    }
+
     public static void enqueueWatchdog(Context ctx) {
         Constraints constraints = new Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -75,7 +93,7 @@ public class AbsEdgePushPlugin extends Plugin {
     public void saveConfig(PluginCall call) {
         String edgeUrl = call.getString("edgeUrl", "");
         String deviceToken = call.getString("deviceToken", "");
-        Long lastSeen = call.getData().has("lastSeenMs")
+        Long lastSeenArg = call.getData().has("lastSeenMs")
             ? call.getLong("lastSeenMs", System.currentTimeMillis())
             : System.currentTimeMillis();
 
@@ -87,20 +105,33 @@ public class AbsEdgePushPlugin extends Plugin {
         Context ctx = getContext();
         SharedPreferences prefs =
             ctx.getSharedPreferences(EdgeSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+        long prevLastSeen = prefs.getLong(EdgeSyncWorker.KEY_LAST_SEEN_MS, 0L);
+        long nextLastSeen = Math.max(prevLastSeen, lastSeenArg != null ? lastSeenArg : 0L);
+
         prefs
             .edit()
             .putString(EdgeSyncWorker.KEY_EDGE_URL, edgeUrl)
             .putString(EdgeSyncWorker.KEY_DEVICE_TOKEN, deviceToken)
-            .putLong(EdgeSyncWorker.KEY_LAST_SEEN_MS, lastSeen)
+            .putLong(EdgeSyncWorker.KEY_LAST_SEEN_MS, nextLastSeen)
             .apply();
 
-        try {
-            ContextCompat.startForegroundService(ctx, new Intent(ctx, AbsRealtimeService.class));
-        } catch (Exception ignored) {
-            // Foreground service starts smoothly when active
-        }
-        enqueueWatchdog(ctx);
+        ensureServiceRunning(ctx);
 
+        JSObject out = new JSObject();
+        out.put("ok", true);
+        out.put("serviceRunning", AbsRealtimeService.isRunning());
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void updateLastSeen(PluginCall call) {
+        long ms = call.getData().has("lastSeenMs")
+            ? call.getLong("lastSeenMs", System.currentTimeMillis())
+            : System.currentTimeMillis();
+        SharedPreferences prefs =
+            getContext().getSharedPreferences(EdgeSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+        long prev = prefs.getLong(EdgeSyncWorker.KEY_LAST_SEEN_MS, 0L);
+        prefs.edit().putLong(EdgeSyncWorker.KEY_LAST_SEEN_MS, Math.max(prev, ms)).apply();
         JSObject out = new JSObject();
         out.put("ok", true);
         call.resolve(out);
@@ -110,6 +141,7 @@ public class AbsEdgePushPlugin extends Plugin {
     @PluginMethod
     public void requestBackgroundPermissions(PluginCall call) {
         Context ctx = getContext();
+        ensureServiceRunning(ctx);
         boolean force = Boolean.TRUE.equals(call.getBoolean("force", false));
         boolean ignoring = isBatteryOptimizationIgnored(ctx);
 
@@ -135,13 +167,18 @@ public class AbsEdgePushPlugin extends Plugin {
 
         JSObject out = new JSObject();
         out.put("batteryUnrestricted", isBatteryOptimizationIgnored(ctx));
+        out.put("serviceRunning", AbsRealtimeService.isRunning());
+        out.put("notificationsGranted", hasNotificationPermission(ctx));
         call.resolve(out);
     }
 
     @PluginMethod
     public void getBackgroundStatus(PluginCall call) {
+        Context ctx = getContext();
         JSObject out = new JSObject();
-        out.put("batteryUnrestricted", isBatteryOptimizationIgnored(getContext()));
+        out.put("batteryUnrestricted", isBatteryOptimizationIgnored(ctx));
+        out.put("serviceRunning", AbsRealtimeService.isRunning());
+        out.put("notificationsGranted", hasNotificationPermission(ctx));
         call.resolve(out);
     }
 
@@ -167,10 +204,7 @@ public class AbsEdgePushPlugin extends Plugin {
     @PluginMethod
     public void triggerSyncNow(PluginCall call) {
         Context ctx = getContext();
-        try {
-            ContextCompat.startForegroundService(ctx, new Intent(ctx, AbsRealtimeService.class));
-        } catch (Exception ignored) {
-        }
+        ensureServiceRunning(ctx);
         Constraints constraints = new Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build();
@@ -183,6 +217,12 @@ public class AbsEdgePushPlugin extends Plugin {
         JSObject out = new JSObject();
         out.put("ok", true);
         call.resolve(out);
+    }
+
+    private static boolean hasNotificationPermission(Context ctx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true;
+        return ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+            == PackageManager.PERMISSION_GRANTED;
     }
 
     private static boolean isBatteryOptimizationIgnored(Context ctx) {

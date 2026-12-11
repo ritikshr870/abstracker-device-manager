@@ -44,6 +44,7 @@ interface TeamChatViewProps {
   chatMeta: Record<string, ChatRoomMeta>;
   records: SimRecord[];
   requestedRoomId?: string;
+  mobileListResetTick?: number;
   onRoomChange?: (roomId: string) => void;
   onInspectDevice: (deviceId: string, imei?: string) => void;
   onToast: (msg: string, tone?: 'ok' | 'err') => void;
@@ -110,19 +111,22 @@ export const TeamChatView: React.FC<TeamChatViewProps> = ({
   chatMeta,
   records,
   requestedRoomId,
+  mobileListResetTick,
   onRoomChange,
   onInspectDevice,
   onToast,
 }) => {
   const [activeRoomId, setActiveRoomId] = React.useState(requestedRoomId || 'general');
-  const [sidebarOpenMobile, setSidebarOpenMobile] = React.useState(false);
+  const [sidebarOpenMobile, setSidebarOpenMobile] = React.useState(!requestedRoomId);
 
   React.useEffect(() => {
     if (requestedRoomId) {
       setActiveRoomId(requestedRoomId);
       setSidebarOpenMobile(false);
+    } else {
+      setSidebarOpenMobile(true);
     }
-  }, [requestedRoomId]);
+  }, [requestedRoomId, mobileListResetTick]);
 
   React.useEffect(() => {
     onRoomChange?.(activeRoomId);

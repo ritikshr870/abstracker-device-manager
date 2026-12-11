@@ -72,43 +72,48 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
 
   return (
     <div
-      className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-slate-950 bg-cover bg-center p-4 sm:p-8"
-      style={{ backgroundImage: "url('/auth-bg.jpg')" }}
+      className="relative flex min-h-[100dvh] w-full flex-col overflow-x-hidden bg-slate-950 bg-cover bg-center md:items-center md:justify-center md:p-8"
+      style={{ backgroundImage: "url('/auth-bg.jpg')", colorScheme: 'light' }}
     >
-      {/* Framed Split Card */}
-      <div className="relative z-10 grid w-full max-w-[940px] overflow-hidden rounded-[28px] border-2 border-white/85 shadow-[0_30px_80px_rgba(0,0,0,0.48)] md:min-h-[550px] md:grid-cols-12">
-        {/* Left White Panel */}
-        <div className="flex flex-col justify-between bg-white px-7 py-8 text-slate-900 sm:px-10 sm:py-9 md:col-span-6">
-          {/* Mobile Scenic Top */}
-          <div
-            className="-mx-7 -mt-8 mb-5 h-24 bg-cover bg-center md:hidden"
-            style={{ backgroundImage: "url('/auth-bg.jpg')" }}
-          />
+      {/* Mobile Scenic Header showing Sunset Car cleanly above the rounded Login Sheet */}
+      <div className="relative h-[34dvh] min-h-[210px] w-full shrink-0 overflow-hidden md:hidden">
+        <img
+          src="/auth-bg.jpg"
+          alt=""
+          className="h-full w-full object-cover object-[22%_78%]"
+        />
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(to bottom, rgba(15,23,42,0.12) 0%, rgba(15,23,42,0.08) 55%, rgba(15,23,42,0.45) 100%)',
+          }}
+        />
+      </div>
 
-          {/* Enlarged Clean Brand Mark */}
-          <div className="flex items-center justify-center md:justify-start">
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-sm">
-                <img
-                  src="/abstracker-logo.png"
-                  alt="ABSTracker"
-                  className="h-full w-full object-contain"
-                />
-              </div>
-              <span className="text-lg font-extrabold tracking-tight text-slate-900">
-                ABSTracker
-              </span>
+      {/* Framed Split Card on Desktop / Rounded Elevated Bottom Sheet on Mobile */}
+      <div className="relative z-10 -mt-7 flex w-full flex-1 flex-col overflow-hidden rounded-t-[30px] bg-white shadow-[0_-12px_40px_rgba(15,23,42,0.38)] md:mt-0 md:grid md:min-h-[550px] md:max-w-[940px] md:flex-none md:grid-cols-12 md:rounded-[28px] md:border-2 md:border-white/85 md:bg-transparent md:shadow-[0_30px_80px_rgba(0,0,0,0.48)]">
+        {/* Form Panel */}
+        <div className="flex flex-1 flex-col justify-between bg-white px-6 pt-6 pb-8 text-slate-900 sm:px-10 sm:py-9 md:col-span-6">
+          {/* Centered High-Resolution Brand Lockup */}
+          <div className="flex flex-col items-center">
+            <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-white sm:h-24 sm:w-24 md:h-28 md:w-28">
+              <img
+                src="/abstracker-logo.png"
+                alt="ABSTracker"
+                className="h-full w-full object-contain"
+              />
             </div>
           </div>
 
           {/* Center Form Block */}
-          <div className="mx-auto my-auto w-full max-w-[315px] py-4">
+          <div className="mx-auto my-auto w-full max-w-[330px] pt-3 pb-2 sm:py-4">
             {mode === 'login' ? (
               <>
                 <h1
-                  className="select-none text-center text-[64px] leading-[1.02] sm:text-[74px]"
+                  className="select-none text-center text-[52px] leading-[1.04] sm:text-[66px]"
                   style={{
-                    fontFamily: "'Yellowtail', cursive",
+                    fontFamily: "'Yellowtail', 'Georgia', serif",
                     backgroundImage:
                       'linear-gradient(120deg, #0ea5e9 0%, #38bdf8 34%, #f97316 74%, #ea580c 100%)',
                     WebkitBackgroundClip: 'text',
@@ -118,6 +123,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
                 >
                   Welcome
                 </h1>
+                <p className="mt-1.5 text-center text-xs font-medium text-slate-500">
+                  Sign in to Fleet, SIM &amp; Team Portal
+                </p>
 
                 {error && (
                   <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700">
@@ -126,12 +134,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
                   </div>
                 )}
 
-                <form onSubmit={handleLogin} className="mt-6 space-y-3.5">
-                  <div className="flex items-center rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 transition focus-within:border-sky-500">
+                <form onSubmit={handleLogin} className="mt-5 space-y-3.5">
+                  <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 transition focus-within:border-sky-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-sky-500/15">
                     <input
                       type="email"
                       required
-                      autoFocus
                       autoComplete="email"
                       value={email}
                       onChange={(e) => {
@@ -151,7 +158,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
                     )}
                   </div>
 
-                  <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 transition focus-within:border-sky-500">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2 transition focus-within:border-sky-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-sky-500/15">
                     <div className="text-[10px] font-medium leading-none text-slate-400">
                       Password
                     </div>
@@ -175,9 +182,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
                         className="p-0.5 text-slate-400 hover:text-slate-600"
                       >
                         {showPassword ? (
-                          <EyeOff className="h-3.5 w-3.5" />
+                          <EyeOff className="h-4 w-4" />
                         ) : (
-                          <Eye className="h-3.5 w-3.5" />
+                          <Eye className="h-4 w-4" />
                         )}
                       </button>
                       <button
@@ -187,7 +194,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
                           setError('');
                           setInfoMsg('');
                         }}
-                        className="shrink-0 text-xs font-semibold text-sky-500 hover:text-sky-600"
+                        className="shrink-0 text-xs font-semibold text-sky-600 hover:text-sky-700"
                       >
                         Forgot?
                       </button>
@@ -197,7 +204,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] py-2.5 text-sm font-semibold text-white shadow-sm transition hover:from-[#0284c7] hover:to-[#0369a1] disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] py-3 text-sm font-semibold text-white shadow-sm transition hover:from-[#0284c7] hover:to-[#0369a1] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {submitting ? (
                       <>
@@ -247,16 +254,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
                   <input
                     type="email"
                     required
-                    autoFocus
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="Email address"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-sky-500"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-sky-500 focus:bg-white"
                   />
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] py-2.5 text-sm font-semibold text-white hover:from-[#0284c7] hover:to-[#0369a1] disabled:opacity-60"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] py-3 text-sm font-semibold text-white hover:from-[#0284c7] hover:to-[#0369a1] disabled:opacity-60"
                   >
                     {submitting ? (
                       <>
@@ -275,7 +281,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
           <div className="h-2" />
         </div>
 
-        {/* Right Clean Transparent Window Over Backdrop */}
+        {/* Right Clean Transparent Window Over Backdrop (Desktop) */}
         <div
           className="hidden md:col-span-6 md:block"
           style={{

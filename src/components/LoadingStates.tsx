@@ -3,10 +3,10 @@ import React from 'react';
 export const WorkspaceSplashLoader: React.FC<{ label?: string }> = ({
   label = 'Loading ABSTracker...',
 }) => (
-  <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F6FA] px-4 dark:bg-slate-950">
+  <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-white px-4 dark:bg-slate-950">
     <div className="relative flex items-center justify-center">
       <div className="animate-orbit-pulse absolute -inset-4 rounded-[32px] bg-gradient-to-tr from-rose-500/20 via-sky-500/15 to-amber-500/20 blur-lg" />
-      <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl border border-slate-200/90 bg-white p-2.5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="relative flex h-28 w-28 items-center justify-center rounded-3xl border border-slate-200/80 bg-white p-1.5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
         <img
           src="/abstracker-logo.png"
           alt="ABSTracker"
@@ -15,14 +15,10 @@ export const WorkspaceSplashLoader: React.FC<{ label?: string }> = ({
       </div>
     </div>
 
-    <div className="mt-6 text-base font-extrabold tracking-tight text-slate-900 dark:text-white">
-      ABSTracker
-    </div>
-
-    <div className="mt-3 h-1.5 w-44 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+    <div className="mt-5 h-1.5 w-44 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
       <div className="animate-bar-slide h-full w-16 rounded-full bg-gradient-to-r from-rose-600 via-sky-500 to-rose-600" />
     </div>
-    <p className="mt-2.5 text-xs font-medium tracking-wide text-slate-500 dark:text-slate-400">
+    <p className="mt-3 text-xs font-medium tracking-wide text-slate-500 dark:text-slate-400">
       {label}
     </p>
   </div>

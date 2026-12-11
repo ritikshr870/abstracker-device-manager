@@ -12,8 +12,11 @@ public class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null) return;
         String action = intent.getAction();
-        if (!Intent.ACTION_BOOT_COMPLETED.equals(action) &&
-            !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+        if (
+            !Intent.ACTION_BOOT_COMPLETED.equals(action) &&
+            !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action) &&
+            !AbsRealtimeService.ACTION_RESTART_REALTIME.equals(action)
+        ) {
             return;
         }
 
@@ -29,7 +32,7 @@ public class BootReceiver extends BroadcastReceiver {
                 new Intent(context, AbsRealtimeService.class)
             );
         } catch (Exception ignored) {
-            // WorkManager watchdog recovers smoothly if OS defers background FGS on boot
+            // WorkManager watchdog recovers cleanly if OEM blocks background FGS start
         }
     }
 }

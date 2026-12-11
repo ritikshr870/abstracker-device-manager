@@ -55,12 +55,14 @@ interface NotificationCenterProps {
   isAdmin: boolean;
   isLimitedWorker: boolean;
   teamUsers: PortalUser[];
+  clearedBeforeMs: number;
+  readBeforeMs: number;
   onRequestPermissions: () => Promise<void>;
   onSendTestPush: () => Promise<void>;
   onRefreshEdge: () => Promise<void>;
   onSendBroadcast: (payload: { title: string; body: string; targetEmail?: string }) => Promise<void>;
   onClearAll: () => Promise<void>;
-  onMarkAllRead: () => void;
+  onMarkAllRead: () => Promise<void> | void;
   onSelectAlert: (view: ActiveView, roomId?: string) => void;
   onSelectFleetFilter: (preset: 'expired' | 'soon30' | 'due') => void;
 }
@@ -122,6 +124,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   isAdmin,
   isLimitedWorker,
   teamUsers,
+  clearedBeforeMs,
+  readBeforeMs,
   onRequestPermissions,
   onSendTestPush,
   onRefreshEdge,
@@ -139,8 +143,12 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   const [sendingBroadcast, setSendingBroadcast] = React.useState(false);
   const [testingPush, setTestingPush] = React.useState(false);
   const [requestingPerm, setRequestingPerm] = React.useState(false);
+  const [clearingAll, setClearingAll] = React.useState(false);
 
-  const mergedFeed = React.useMemo(() => {
+  const effectiveClearedMs = Math.max(clearedBeforeMs || 0, edgeStatus?.clearedBeforeMs || 0);
+  const effectiveReadMs = Math.max(readBeforeMs || 0, edgeStatus?.readBeforeMs || 0);
+
+  const allFeed = React.useMemo(() => {
     const map = new Map<
       string,
       {
@@ -152,7 +160,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
         sortMs: number;
         view: ActiveView;
         roomId?: string;
-        unread?: boolean;
+        unread: boolean;
         actorName?: string;
         deliveredCount?: number;
       }
@@ -162,47 +170,64 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
       const cat: EdgePushCategory =
         item.category || (item.view === 'chat' ? 'chat' : 'devices');
       const ms = item.createdAt ? Date.parse(item.createdAt) : Date.now();
+      const sortMs = Number.isNaN(ms) ? Date.now() : ms;
+      if (effectiveClearedMs > 0 && sortMs <= effectiveClearedMs) continue;
       map.set(item.id, {
         id: item.id,
         category: cat,
         title: item.title,
         body: item.body,
         timeLabel: item.createdAt ? formatRelativeTime(item.createdAt) : item.time,
-        sortMs: Number.isNaN(ms) ? Date.now() : ms,
+        sortMs,
         view: item.view || 'devices',
         roomId: item.roomId,
-        unread: item.unread,
+        unread: Boolean(item.unread) && sortMs > effectiveReadMs,
       });
     }
 
     const remoteList: EdgeFeedItem[] = edgeStatus?.feed || [];
     for (const r of remoteList) {
       const ms = Date.parse(r.createdAt);
+      const sortMs = Number.isNaN(ms) ? Date.now() : ms;
+      if (effectiveClearedMs > 0 && sortMs <= effectiveClearedMs) continue;
       const prev = map.get(r.id);
+      const isUnread =
+        prev !== undefined
+          ? prev.unread && sortMs > effectiveReadMs
+          : (r.unread ?? sortMs > effectiveReadMs) && sortMs > effectiveReadMs;
       map.set(r.id, {
         id: r.id,
         category: r.category,
         title: r.title,
         body: r.body,
         timeLabel: formatRelativeTime(r.createdAt),
-        sortMs: Number.isNaN(ms) ? prev?.sortMs || Date.now() : ms,
+        sortMs,
         view: (r.view as ActiveView) || 'devices',
         roomId: r.roomId,
-        unread: prev?.unread,
+        unread: isUnread,
         actorName: r.actorName,
         deliveredCount: r.deliveredCount,
       });
     }
 
-    return Array.from(map.values())
-      .sort((a, b) => b.sortMs - a.sortMs)
-      .filter((item) => {
+    return Array.from(map.values()).sort((a, b) => b.sortMs - a.sortMs);
+  }, [localFeed, edgeStatus?.feed, effectiveClearedMs, effectiveReadMs]);
+
+  const mergedFeed = React.useMemo(
+    () =>
+      allFeed.filter((item) => {
         if (tab === 'chat') return item.category === 'chat';
         if (tab === 'devices') return item.category === 'devices' || item.category === 'payments';
         if (tab === 'alerts') return item.category === 'expiry' || item.category === 'broadcast';
         return true;
-      });
-  }, [localFeed, edgeStatus?.feed, tab]);
+      }),
+    [allFeed, tab]
+  );
+
+  const unreadFeedCount = React.useMemo(
+    () => allFeed.filter((item) => item.unread).length,
+    [allFeed]
+  );
 
   if (!isOpen) return null;
 
@@ -545,22 +570,34 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             </div>
 
             <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={onMarkAllRead}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
-                title="Mark all read"
-              >
-                <CheckCheck className="h-3.5 w-3.5" />
-              </button>
-              {(localFeed.length > 0 || (isAdmin && (edgeStatus?.feed?.length || 0) > 0)) && (
+              {unreadFeedCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => void onClearAll()}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                  onClick={() => void onMarkAllRead()}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-sky-600 hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-sky-950/40"
+                  title="Mark all read"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" />
+                  <span>Read all</span>
+                </button>
+              )}
+              {allFeed.length > 0 && (
+                <button
+                  type="button"
+                  disabled={clearingAll}
+                  onClick={async () => {
+                    setClearingAll(true);
+                    try {
+                      await onClearAll();
+                    } finally {
+                      setClearingAll(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                   title="Clear notifications"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
+                  <span>{clearingAll ? '...' : 'Clear'}</span>
                 </button>
               )}
             </div>

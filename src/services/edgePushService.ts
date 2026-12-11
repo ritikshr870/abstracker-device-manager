@@ -13,10 +13,52 @@ export type PushRegistrationMode = 'webpush' | 'edge-sync' | 'android-apk' | 'no
 
 interface AbsEdgePushPlugin {
   saveConfig(opts: { edgeUrl: string; deviceToken: string; lastSeenMs: number }): Promise<{ ok: boolean }>;
+  updateLastSeen(opts: { lastSeenMs: number }): Promise<{ ok: boolean }>;
   clearConfig(): Promise<{ ok: boolean }>;
   triggerSyncNow(): Promise<{ ok: boolean }>;
-  requestBackgroundPermissions(opts?: { force?: boolean }): Promise<{ batteryUnrestricted: boolean }>;
-  getBackgroundStatus(): Promise<{ batteryUnrestricted: boolean }>;
+  requestBackgroundPermissions(opts?: { force?: boolean }): Promise<{ batteryUnrestricted: boolean; serviceRunning?: boolean }>;
+  getBackgroundStatus(): Promise<{ batteryUnrestricted: boolean; serviceRunning?: boolean; notificationsGranted?: boolean }>;
+}
+
+const NOTIF_WATERMARK_PREFIX = 'abstracker-notif-watermarks-';
+
+export interface UserNotifWatermarks {
+  clearedBeforeMs: number;
+  readBeforeMs: number;
+}
+
+export function getLocalNotifWatermarks(email?: string): UserNotifWatermarks {
+  if (typeof window === 'undefined' || !email) return { clearedBeforeMs: 0, readBeforeMs: 0 };
+  try {
+    const raw = localStorage.getItem(`${NOTIF_WATERMARK_PREFIX}${email.toLowerCase()}`);
+    if (!raw) return { clearedBeforeMs: 0, readBeforeMs: 0 };
+    const parsed = JSON.parse(raw) as Partial<UserNotifWatermarks>;
+    return {
+      clearedBeforeMs: Number(parsed.clearedBeforeMs) || 0,
+      readBeforeMs: Number(parsed.readBeforeMs) || 0,
+    };
+  } catch {
+    return { clearedBeforeMs: 0, readBeforeMs: 0 };
+  }
+}
+
+export function saveLocalNotifWatermarks(
+  email: string | undefined,
+  patch: Partial<UserNotifWatermarks>
+): UserNotifWatermarks {
+  const prev = getLocalNotifWatermarks(email);
+  const next: UserNotifWatermarks = {
+    clearedBeforeMs: Math.max(prev.clearedBeforeMs, Number(patch.clearedBeforeMs) || 0),
+    readBeforeMs: Math.max(prev.readBeforeMs, Number(patch.readBeforeMs) || 0),
+  };
+  if (typeof window !== 'undefined' && email) {
+    try {
+      localStorage.setItem(`${NOTIF_WATERMARK_PREFIX}${email.toLowerCase()}`, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return next;
 }
 
 const AbsEdgePush = registerPlugin<AbsEdgePushPlugin>('AbsEdgePush');
@@ -52,10 +94,13 @@ export interface EdgeFeedItem {
   actorEmail: string;
   actorName: string;
   targetEmail?: string;
+  targetRoles?: string[];
+  includeSelf?: boolean;
   view: string;
   roomId?: string;
   createdAt: string;
   deliveredCount: number;
+  unread?: boolean;
 }
 
 export interface EdgeCronRunInfo {
@@ -74,6 +119,8 @@ export interface EdgePushStatus {
   teamSubscribedUsersCount: number;
   prefs: EdgePushPrefs;
   feed: EdgeFeedItem[];
+  clearedBeforeMs?: number;
+  readBeforeMs?: number;
   lastCron?: EdgeCronRunInfo | null;
 }
 
@@ -185,6 +232,8 @@ async function registerClientSyncFallback(
       channel,
       userName: user.name,
       userRole: user.role,
+      existingDeviceToken:
+        channel === 'android-apk' ? localStorage.getItem(APK_TOKEN_KEY) || undefined : undefined,
     }),
   });
   const data = (await res.json().catch(() => ({}))) as {
@@ -432,7 +481,11 @@ export async function getAndroidBatteryUnrestricted(): Promise<boolean> {
 
 export function connectEdgeRealtimeSocket(
   onAlert: (alert: EdgeFeedItem) => void,
-  onConnectionChange?: (connected: boolean) => void
+  onConnectionChange?: (connected: boolean) => void,
+  options?: {
+    userRole?: string;
+    onInboxSync?: (sync: { clearedBeforeMs?: number; readBeforeMs?: number }) => void;
+  }
 ): () => void {
   if (typeof window === 'undefined') return () => {};
   let ws: WebSocket | null = null;
@@ -460,7 +513,8 @@ export function connectEdgeRealtimeSocket(
 
     const base = getPushApiBase() || window.location.origin;
     const wsBase = base.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://');
-    const wsUrl = `${wsBase}/api/push/ws?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(getOrCreateClientId())}`;
+    const roleParam = options?.userRole ? `&role=${encodeURIComponent(options.userRole)}` : '';
+    const wsUrl = `${wsBase}/api/push/ws?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(getOrCreateClientId())}${roleParam}`;
 
     try {
       ws = new WebSocket(wsUrl);
@@ -477,9 +531,19 @@ export function connectEdgeRealtimeSocket(
       ws.onmessage = (ev) => {
         if (ev.data === 'pong') return;
         try {
-          const parsed = JSON.parse(String(ev.data)) as { type?: string; alert?: EdgeFeedItem };
+          const parsed = JSON.parse(String(ev.data)) as {
+            type?: string;
+            alert?: EdgeFeedItem;
+            clearedBeforeMs?: number;
+            readBeforeMs?: number;
+          };
           if (parsed.type === 'alert' && parsed.alert) {
             onAlert(parsed.alert);
+          } else if (parsed.type === 'inbox_sync') {
+            options?.onInboxSync?.({
+              clearedBeforeMs: parsed.clearedBeforeMs,
+              readBeforeMs: parsed.readBeforeMs,
+            });
           }
         } catch {
           // Ignore non-JSON frames
@@ -521,11 +585,12 @@ export function connectEdgeRealtimeSocket(
   };
 }
 
-export async function fetchEdgePushStatus(): Promise<EdgePushStatus | null> {
+export async function fetchEdgePushStatus(userRole?: string): Promise<EdgePushStatus | null> {
   try {
     const headers = await getBearerHeaders(false);
     if (!headers) return null;
-    const res = await fetch(`${getPushApiBase()}/api/push/status`, { headers });
+    const roleQuery = userRole ? `?role=${encodeURIComponent(userRole)}` : '';
+    const res = await fetch(`${getPushApiBase()}/api/push/status${roleQuery}`, { headers });
     if (!res.ok) return null;
     return (await res.json()) as EdgePushStatus;
   } catch {
@@ -582,6 +647,7 @@ export async function dispatchEdgeBackgroundPush(input: {
   tag?: string;
   actorName?: string;
   targetEmail?: string;
+  targetRoles?: string[];
   view?: string;
   roomId?: string;
   includeSelf?: boolean;
@@ -646,17 +712,62 @@ export async function sendEdgeTestPush(): Promise<{
   }
 }
 
-export async function clearEdgeNotificationFeed(): Promise<boolean> {
+export async function clearEdgeNotificationFeed(
+  userEmail?: string
+): Promise<{ ok: boolean; clearedBeforeMs: number }> {
+  const fallbackMs = Date.now();
+  saveLocalNotifWatermarks(userEmail, { clearedBeforeMs: fallbackMs, readBeforeMs: fallbackMs });
+  if (Capacitor.isNativePlatform()) {
+    void AbsEdgePush.updateLastSeen({ lastSeenMs: fallbackMs }).catch(() => {});
+  }
   try {
-    const headers = await getBearerHeaders(false);
-    if (!headers) return false;
-    const res = await fetch(`${getPushApiBase()}/api/push/feed`, {
-      method: 'DELETE',
+    const headers = await getBearerHeaders(true);
+    if (!headers) return { ok: false, clearedBeforeMs: fallbackMs };
+    const res = await fetch(`${getPushApiBase()}/api/push/inbox/clear`, {
+      method: 'POST',
       headers,
+      body: JSON.stringify({}),
     });
-    return res.ok;
+    if (!res.ok) return { ok: false, clearedBeforeMs: fallbackMs };
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      clearedBeforeMs?: number;
+      readBeforeMs?: number;
+    };
+    const clearedMs = Number(data.clearedBeforeMs) || fallbackMs;
+    saveLocalNotifWatermarks(userEmail, {
+      clearedBeforeMs: clearedMs,
+      readBeforeMs: Number(data.readBeforeMs) || clearedMs,
+    });
+    return { ok: Boolean(data.ok), clearedBeforeMs: clearedMs };
   } catch {
-    return false;
+    return { ok: false, clearedBeforeMs: fallbackMs };
+  }
+}
+
+export async function markAllEdgeNotificationsRead(
+  userEmail?: string
+): Promise<{ ok: boolean; readBeforeMs: number }> {
+  const fallbackMs = Date.now();
+  saveLocalNotifWatermarks(userEmail, { readBeforeMs: fallbackMs });
+  try {
+    const headers = await getBearerHeaders(true);
+    if (!headers) return { ok: false, readBeforeMs: fallbackMs };
+    const res = await fetch(`${getPushApiBase()}/api/push/inbox/read-all`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) return { ok: false, readBeforeMs: fallbackMs };
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      readBeforeMs?: number;
+    };
+    const readMs = Number(data.readBeforeMs) || fallbackMs;
+    saveLocalNotifWatermarks(userEmail, { readBeforeMs: readMs });
+    return { ok: Boolean(data.ok), readBeforeMs: readMs };
+  } catch {
+    return { ok: false, readBeforeMs: fallbackMs };
   }
 }
 

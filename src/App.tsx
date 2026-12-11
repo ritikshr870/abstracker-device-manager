@@ -122,15 +122,28 @@ import {
   fetchEdgePushStatus,
   getAndroidBatteryUnrestricted,
   getBrowserPushSubscription,
+  getLocalNotifWatermarks,
   getSavedPushMode,
+  markAllEdgeNotificationsRead,
   pollEdgeFeedSince,
   requestAndroidBackgroundPermissions,
+  saveLocalNotifWatermarks,
   sendEdgeTestPush,
   subscribeBrowserToCloudflarePush,
   syncFleetSnapshotToEdge,
   triggerNativeBackgroundSyncNow,
   unsubscribeBrowserFromCloudflarePush,
 } from './services/edgePushService';
+
+function isChatRoomAccessible(roomId: string, userEmail: string): boolean {
+  if (!roomId.startsWith('dm_')) return true;
+  const norm = userEmail
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  return roomId.slice(3).split('__').includes(norm);
+}
 
 const INITIAL_FILTERS: FilterState = {
   search: '',
@@ -177,6 +190,8 @@ export function App() {
   const [edgeLoading, setEdgeLoading] = React.useState(false);
   const [unreadChatCount, setUnreadChatCount] = React.useState(0);
   const [requestedChatRoom, setRequestedChatRoom] = React.useState<string | undefined>(undefined);
+  const [clearedBeforeMs, setClearedBeforeMs] = React.useState(0);
+  const [readBeforeMs, setReadBeforeMs] = React.useState(0);
   const [liveBanner, setLiveBanner] = React.useState<{
     id: string;
     title: string;
@@ -227,19 +242,49 @@ export function App() {
   const bannerTimeoutRef = React.useRef<number | null>(null);
   const lastFleetSyncAtRef = React.useRef<number>(0);
   const lastEdgePollMsRef = React.useRef<number>(Date.now());
+  const sessionStartMsRef = React.useRef<number>(Date.now());
+  const clearedBeforeMsRef = React.useRef<number>(0);
+  const readBeforeMsRef = React.useRef<number>(0);
+  const portalUserRef = React.useRef<PortalUser | null>(null);
   const seenEdgeFeedIdsRef = React.useRef<Set<string>>(new Set());
+
+  React.useEffect(() => {
+    portalUserRef.current = portalUser;
+  }, [portalUser]);
+
+  React.useEffect(() => {
+    clearedBeforeMsRef.current = clearedBeforeMs;
+  }, [clearedBeforeMs]);
+
+  React.useEffect(() => {
+    readBeforeMsRef.current = readBeforeMs;
+  }, [readBeforeMs]);
 
   const refreshEdgeStatus = React.useCallback(async () => {
     setEdgeLoading(true);
     try {
+      const current = portalUserRef.current;
       const [status, sub, batteryOk] = await Promise.all([
-        fetchEdgePushStatus(),
+        fetchEdgePushStatus(current?.role),
         getBrowserPushSubscription(),
         getAndroidBatteryUnrestricted(),
       ]);
       setBatteryUnrestricted(batteryOk);
       if (status) {
-        setEdgeStatus(status);
+        const localWm = getLocalNotifWatermarks(current?.email || status.userEmail);
+        const mergedCleared = Math.max(localWm.clearedBeforeMs, Number(status.clearedBeforeMs) || 0);
+        const mergedRead = Math.max(localWm.readBeforeMs, Number(status.readBeforeMs) || 0);
+        saveLocalNotifWatermarks(current?.email || status.userEmail, {
+          clearedBeforeMs: mergedCleared,
+          readBeforeMs: mergedRead,
+        });
+        setClearedBeforeMs(mergedCleared);
+        setReadBeforeMs(mergedRead);
+        setEdgeStatus({
+          ...status,
+          clearedBeforeMs: mergedCleared,
+          readBeforeMs: mergedRead,
+        });
         setSoundAlertEnabled(status.prefs.sound !== false);
         const myFirstChannel = status.myDevices?.[0]?.channel;
         if (sub) {
@@ -344,6 +389,10 @@ export function App() {
         seenLogIdsRef.current = new Set();
         logsPrimedRef.current = false;
         setUnreadChatCount(0);
+        setClearedBeforeMs(0);
+        setReadBeforeMs(0);
+        clearedBeforeMsRef.current = 0;
+        readBeforeMsRef.current = 0;
         setRecentAlerts([]);
         setLiveBanner(null);
         setEdgeStatus(null);
@@ -356,6 +405,8 @@ export function App() {
         return;
       }
 
+      sessionStartMsRef.current = Date.now();
+      lastEdgePollMsRef.current = Date.now();
       seenChatMsgRef.current = {};
       chatMetaPrimedRef.current = false;
       seenLogIdsRef.current = new Set();
@@ -365,6 +416,12 @@ export function App() {
       setAuthError('');
       try {
         const resolved = await resolvePortalUser(fbUser);
+        const wm = getLocalNotifWatermarks(resolved.email);
+        clearedBeforeMsRef.current = wm.clearedBeforeMs;
+        readBeforeMsRef.current = wm.readBeforeMs;
+        setClearedBeforeMs(wm.clearedBeforeMs);
+        setReadBeforeMs(wm.readBeforeMs);
+        lastEdgePollMsRef.current = Math.max(sessionStartMsRef.current, wm.clearedBeforeMs);
         setPortalUser(resolved);
         await recordActivityLog(resolved, {
           action: 'LOGIN',
@@ -472,12 +529,6 @@ export function App() {
 
   React.useEffect(() => {
     if (!portalUser) return;
-    const logsTimer = window.setTimeout(() => {
-      logsPrimedRef.current = true;
-    }, 2500);
-    const chatTimer = window.setTimeout(() => {
-      chatMetaPrimedRef.current = true;
-    }, 1500);
     let cleanupGesture: (() => void) | null = null;
     const autoSetupPush = async (promptUserIfDefault: boolean) => {
       let state = await getNotificationPermissionState();
@@ -486,16 +537,19 @@ export function App() {
       }
       setPushPermission(state);
 
-      if (isNativeApp()) {
-        const batteryOk = await requestAndroidBackgroundPermissions(false);
-        setBatteryUnrestricted(batteryOk);
-      }
-
+      // Register device + start Android Foreground WebSocket Service FIRST while in foreground
       const subRes = await subscribeBrowserToCloudflarePush(portalUser);
       if (subRes.ok) {
         setPushMode(subRes.mode);
       }
       await refreshEdgeStatus();
+
+      // Request Android battery exemption AFTER service has already been started cleanly
+      if (isNativeApp()) {
+        const batteryOk = await requestAndroidBackgroundPermissions(false);
+        setBatteryUnrestricted(batteryOk);
+      }
+
       return state;
     };
 
@@ -511,10 +565,8 @@ export function App() {
           };
         }
       });
-    }, 500);
+    }, 350);
     return () => {
-      window.clearTimeout(logsTimer);
-      window.clearTimeout(chatTimer);
       window.clearTimeout(permTimer);
       cleanupGesture?.();
     };
@@ -537,6 +589,9 @@ export function App() {
       roomId?: string;
     }) => {
       if (stopped || seenEdgeFeedIdsRef.current.has(item.id)) return;
+      const createdMs = Date.parse(item.createdAt) || Date.now();
+      if (createdMs <= clearedBeforeMsRef.current) return;
+
       seenEdgeFeedIdsRef.current.add(item.id);
       if (seenEdgeFeedIdsRef.current.size > 500) {
         const oldest = seenEdgeFeedIdsRef.current.values().next().value;
@@ -548,6 +603,7 @@ export function App() {
         item.category === 'chat' &&
         activeViewRef.current === 'chat' &&
         (!item.roomId || activeChatRoomRef.current === item.roomId);
+      const isUnread = !isReadingThisRoom && createdMs > readBeforeMsRef.current;
 
       setRecentAlerts((prev) => {
         if (prev.some((x) => x.id === item.id)) return prev;
@@ -561,17 +617,17 @@ export function App() {
             createdAt: item.createdAt,
             view,
             roomId: item.roomId,
-            unread: !isReadingThisRoom,
+            unread: isUnread,
           },
           ...prev.slice(0, 24),
         ];
       });
 
-      if (item.category === 'chat' && activeViewRef.current !== 'chat') {
+      if (item.category === 'chat' && activeViewRef.current !== 'chat' && isUnread) {
         setUnreadChatCount((c) => Math.max(c, 1));
       }
 
-      if (!isReadingThisRoom) {
+      if (!isReadingThisRoom && createdMs > sessionStartMsRef.current) {
         showLiveBanner({
           id: `${item.category}-${item.id}`,
           title: item.title,
@@ -581,8 +637,8 @@ export function App() {
         });
       }
 
-      // On Android APK, AbsRealtimeService raises native system notifications cleanly
-      if (!isNativeApp() && !isReadingThisRoom) {
+      // On Android APK, AbsRealtimeService raises native system tray notifications directly
+      if (!isNativeApp() && !isReadingThisRoom && createdMs > sessionStartMsRef.current) {
         void dispatchPushNotification({
           title: item.title,
           body: item.body,
@@ -596,14 +652,46 @@ export function App() {
       (item) => handleIncomingEdgeAlert(item),
       (connected) => {
         if (!stopped) setWsConnected(connected);
+      },
+      {
+        userRole: portalUser.role,
+        onInboxSync: (sync) => {
+          if (stopped) return;
+          if (sync.clearedBeforeMs) {
+            const ms = sync.clearedBeforeMs;
+            clearedBeforeMsRef.current = Math.max(clearedBeforeMsRef.current, ms);
+            readBeforeMsRef.current = Math.max(readBeforeMsRef.current, ms);
+            setClearedBeforeMs(clearedBeforeMsRef.current);
+            setReadBeforeMs(readBeforeMsRef.current);
+            saveLocalNotifWatermarks(portalUser.email, { clearedBeforeMs: ms, readBeforeMs: ms });
+            setRecentAlerts((prev) =>
+              prev.filter((a) => (a.createdAt ? Date.parse(a.createdAt) : 0) > ms)
+            );
+            setEdgeStatus((prev) => (prev ? { ...prev, feed: [], clearedBeforeMs: ms, readBeforeMs: ms } : prev));
+            setUnreadChatCount(0);
+          } else if (sync.readBeforeMs) {
+            const ms = sync.readBeforeMs;
+            readBeforeMsRef.current = Math.max(readBeforeMsRef.current, ms);
+            setReadBeforeMs(readBeforeMsRef.current);
+            saveLocalNotifWatermarks(portalUser.email, { readBeforeMs: ms });
+            setRecentAlerts((prev) => prev.map((a) => ({ ...a, unread: false })));
+            setEdgeStatus((prev) =>
+              prev
+                ? { ...prev, readBeforeMs: ms, feed: prev.feed.map((f) => ({ ...f, unread: false })) }
+                : prev
+            );
+            setUnreadChatCount(0);
+          }
+        },
       }
     );
 
     const syncMissedFeed = async () => {
       if (stopped) return;
-      const res = await pollEdgeFeedSince(lastEdgePollMsRef.current);
+      const since = Math.max(lastEdgePollMsRef.current, clearedBeforeMsRef.current);
+      const res = await pollEdgeFeedSince(since);
       if (!res || stopped) return;
-      lastEdgePollMsRef.current = res.serverTimeMs;
+      lastEdgePollMsRef.current = Math.max(lastEdgePollMsRef.current, res.serverTimeMs);
       for (const item of res.items) {
         handleIncomingEdgeAlert(item);
       }
@@ -612,7 +700,10 @@ export function App() {
     void syncMissedFeed();
 
     const onFocusOrVis = () => {
-      if (document.visibilityState === 'visible') void syncMissedFeed();
+      if (document.visibilityState === 'visible') {
+        void syncMissedFeed();
+        void refreshEdgeStatus();
+      }
     };
     window.addEventListener('focus', onFocusOrVis);
     document.addEventListener('visibilitychange', onFocusOrVis);
@@ -624,7 +715,7 @@ export function App() {
       window.removeEventListener('focus', onFocusOrVis);
       document.removeEventListener('visibilitychange', onFocusOrVis);
     };
-  }, [portalUser, showLiveBanner]);
+  }, [portalUser, showLiveBanner, refreshEdgeStatus]);
 
   React.useEffect(() => {
     if (!portalUser || records.length === 0) return;
@@ -647,11 +738,13 @@ export function App() {
       return;
     }
 
+    const minLiveMs = Math.max(sessionStartMsRef.current, clearedBeforeMsRef.current);
     let newUnread = 0;
     for (const [roomId, meta] of entries) {
       if (!meta || !meta.lastAt) continue;
+      if (!isChatRoomAccessible(roomId, portalUser.email)) continue;
       const prevSeen = seenChatMsgRef.current[roomId] || 0;
-      if (meta.lastAt > prevSeen) {
+      if (meta.lastAt > prevSeen && meta.lastAt > minLiveMs) {
         seenChatMsgRef.current[roomId] = meta.lastAt;
         const senderEmail = (meta.lastSenderEmail || '').toLowerCase();
         if (senderEmail && senderEmail !== portalUser.email.toLowerCase()) {
@@ -672,7 +765,7 @@ export function App() {
             hour: '2-digit',
             minute: '2-digit',
           });
-          const createdAt = new Date().toISOString();
+          const createdAt = new Date(meta.lastAt).toISOString();
           setRecentAlerts((prev) => [
             {
               id: `${roomId}-${meta.lastAt}`,
@@ -683,7 +776,7 @@ export function App() {
               createdAt,
               view: 'chat',
               roomId,
-              unread: !isReadingThisRoom,
+              unread: !isReadingThisRoom && meta.lastAt > readBeforeMsRef.current,
             },
             ...prev.slice(0, 24),
           ]);
@@ -695,14 +788,18 @@ export function App() {
               view: 'chat',
               roomId,
             });
+            if (!isNativeApp()) {
+              void dispatchPushNotification({
+                title,
+                body,
+                tag: `chat-${roomId}-${meta.lastAt}`,
+                data: { view: 'chat', roomId },
+              });
+            }
           }
-          void dispatchPushNotification({
-            title,
-            body,
-            tag: `chat-${roomId}-${meta.lastAt}`,
-            data: { view: 'chat', roomId },
-          });
         }
+      } else if (meta.lastAt > prevSeen) {
+        seenChatMsgRef.current[roomId] = meta.lastAt;
       }
     }
     if (newUnread > 0) {
@@ -739,10 +836,25 @@ export function App() {
       USER_UPDATED: 'Team User Updated',
     };
 
+    const RESTRICTED_ACTIONS = new Set<ActivityLog['action']>([
+      'PAYMENT_MARKED_PAID',
+      'DEALER_UPDATED',
+      'DEALER_DELETED',
+      'LEDGER_ADDED',
+      'USER_CREATED',
+      'USER_UPDATED',
+    ]);
+
+    const workerLimited = portalUser.role === 'employee' || portalUser.role === 'viewer';
+    const minLiveMs = Math.max(sessionStartMsRef.current, clearedBeforeMsRef.current);
+
     for (const l of activityLogs.slice(0, 8)) {
       if (seenLogIdsRef.current.has(l.id)) continue;
       seenLogIdsRef.current.add(l.id);
+      const logMs = l.createdAt ? Date.parse(l.createdAt) : 0;
+      if (Number.isNaN(logMs) || logMs <= minLiveMs) continue;
       if ((l.actorEmail || '').toLowerCase() === portalUser.email.toLowerCase()) continue;
+      if (workerLimited && RESTRICTED_ACTIONS.has(l.action)) continue;
       const title = ACTION_TITLES[l.action];
       if (!title) continue;
       const targetRef = l.targetVehicle || l.targetImei || l.targetCustomer || l.targetDealer || '';
@@ -752,7 +864,7 @@ export function App() {
         minute: '2-digit',
       });
       const category = l.action === 'PAYMENT_MARKED_PAID' ? 'payments' : 'devices';
-      const createdAt = new Date().toISOString();
+      const createdAt = l.createdAt || new Date().toISOString();
       setRecentAlerts((prev) => [
         {
           id: l.id,
@@ -762,7 +874,7 @@ export function App() {
           time,
           createdAt,
           view: 'logs',
-          unread: true,
+          unread: logMs > readBeforeMsRef.current,
         },
         ...prev.slice(0, 24),
       ]);
@@ -772,12 +884,14 @@ export function App() {
         body,
         view: 'logs',
       });
-      void dispatchPushNotification({
-        title,
-        body,
-        tag: `log-${l.id}`,
-        data: { view: 'logs' },
-      });
+      if (!isNativeApp()) {
+        void dispatchPushNotification({
+          title,
+          body,
+          tag: `log-${l.id}`,
+          data: { view: 'logs' },
+        });
+      }
     }
   }, [activityLogs, portalUser, showLiveBanner]);
 
@@ -968,6 +1082,7 @@ export function App() {
       title: 'Dealer Updated',
       body: `${portalUser.name} saved dealer ${payload.name}`,
       actorName: portalUser.name,
+      targetRoles: ['admin', 'supervisor'],
       view: 'dealers',
     });
   };
@@ -1028,11 +1143,13 @@ export function App() {
       await updateDeviceRecord(existing, payload, portalUser, records);
       showToast('Device saved');
       const label = payload.vehicleNumber || existing.vehicleNumber || existing.imei;
+      const isPaymentSettled = payload.paymentStatus === 'Paid' && existing.paymentStatus !== 'Paid';
       void dispatchEdgeBackgroundPush({
-        category: payload.paymentStatus === 'Paid' ? 'payments' : 'devices',
+        category: isPaymentSettled ? 'payments' : 'devices',
         title: payload.simStatus === 'Active' ? 'Device Activated' : 'Device Updated',
         body: `${portalUser.name} updated ${label}`,
         actorName: portalUser.name,
+        targetRoles: isPaymentSettled ? ['admin', 'supervisor'] : undefined,
         view: 'devices',
       });
     } else {
@@ -1059,6 +1176,7 @@ export function App() {
         title: 'Payment Settled',
         body: `${portalUser.name} marked ${label} Paid`,
         actorName: portalUser.name,
+        targetRoles: ['admin', 'supervisor'],
         view: 'devices',
       });
     } catch (err) {
@@ -1267,11 +1385,23 @@ export function App() {
     },
   ];
 
-  const selectView = (viewId: ActiveView) => {
+  const [chatListResetTick, setChatListResetTick] = React.useState(0);
+
+  const selectView = (viewId: ActiveView, targetRoomId?: string) => {
     setActiveView(viewId);
     if (viewId === 'ledger') setSelectedLedgerDealer('');
     if (viewId === 'customers') setCustomerDealerFilter('');
-    if (viewId === 'chat') setUnreadChatCount(0);
+    if (viewId === 'chat') {
+      setUnreadChatCount(0);
+      if (targetRoomId) {
+        setRequestedChatRoom(targetRoomId);
+      } else {
+        setRequestedChatRoom(undefined);
+        setChatListResetTick((t) => t + 1);
+      }
+    } else {
+      setRequestedChatRoom(undefined);
+    }
     setAlertsOpen(false);
     setMobileMenuOpen(false);
   };
@@ -1368,15 +1498,46 @@ export function App() {
   };
 
   const handleClearNotifications = async () => {
+    const res = await clearEdgeNotificationFeed(portalUser?.email);
+    const clearedMs = res.clearedBeforeMs || Date.now();
+    clearedBeforeMsRef.current = Math.max(clearedBeforeMsRef.current, clearedMs);
+    readBeforeMsRef.current = Math.max(readBeforeMsRef.current, clearedMs);
+    lastEdgePollMsRef.current = Math.max(lastEdgePollMsRef.current, clearedMs);
+    setClearedBeforeMs(clearedBeforeMsRef.current);
+    setReadBeforeMs(readBeforeMsRef.current);
     setRecentAlerts([]);
-    if (isAdmin) {
-      await clearEdgeNotificationFeed();
-      await refreshEdgeStatus();
-    }
+    setUnreadChatCount(0);
+    setLiveBanner(null);
+    setEdgeStatus((prev) =>
+      prev
+        ? {
+            ...prev,
+            feed: [],
+            clearedBeforeMs: clearedBeforeMsRef.current,
+            readBeforeMs: readBeforeMsRef.current,
+          }
+        : null
+    );
+    showToast('Notifications cleared');
   };
 
-  const handleMarkAllRead = () => {
+  const handleMarkAllRead = async () => {
+    const res = await markAllEdgeNotificationsRead(portalUser?.email);
+    const readMs = res.readBeforeMs || Date.now();
+    readBeforeMsRef.current = Math.max(readBeforeMsRef.current, readMs);
+    setReadBeforeMs(readBeforeMsRef.current);
+    setUnreadChatCount(0);
     setRecentAlerts((prev) => prev.map((x) => ({ ...x, unread: false })));
+    setEdgeStatus((prev) =>
+      prev
+        ? {
+            ...prev,
+            readBeforeMs: readBeforeMsRef.current,
+            feed: prev.feed.map((x) => ({ ...x, unread: false })),
+          }
+        : null
+    );
+    showToast('All notifications marked read');
   };
 
   if (!authReady) {
@@ -1573,10 +1734,28 @@ export function App() {
 
             {/* Notification Center Trigger Bell */}
             {(() => {
-              const expiredCnt = records.filter((r) => getExpiryHealth(r.activation, r.expiry).state === 'expired').length;
-              const soon30Cnt = records.filter((r) => getExpiryHealth(r.activation, r.expiry).state === 'critical').length;
-              const unreadCnt = recentAlerts.filter((a) => a.unread).length;
-              const badgeCount = unreadCnt > 0 ? unreadCnt : expiredCnt + soon30Cnt;
+              const effCleared = Math.max(clearedBeforeMs, edgeStatus?.clearedBeforeMs || 0);
+              const effRead = Math.max(readBeforeMs, edgeStatus?.readBeforeMs || 0);
+              const unreadMap = new Map<string, boolean>();
+              for (const a of recentAlerts) {
+                const ms = a.createdAt ? Date.parse(a.createdAt) : Date.now();
+                if (effCleared > 0 && ms <= effCleared) continue;
+                unreadMap.set(a.id, Boolean(a.unread) && ms > effRead);
+              }
+              for (const r of edgeStatus?.feed || []) {
+                const ms = Date.parse(r.createdAt) || 0;
+                if (effCleared > 0 && ms <= effCleared) continue;
+                const prevUnread = unreadMap.get(r.id);
+                const isUnread =
+                  prevUnread !== undefined
+                    ? prevUnread && ms > effRead
+                    : (r.unread ?? ms > effRead) && ms > effRead;
+                unreadMap.set(r.id, isUnread);
+              }
+              let unreadCnt = 0;
+              for (const u of unreadMap.values()) {
+                if (u) unreadCnt += 1;
+              }
               return (
                 <button
                   type="button"
@@ -1588,13 +1767,9 @@ export function App() {
                   title="Open Notification Center"
                 >
                   <Bell className="h-4 w-4" />
-                  {badgeCount > 0 && (
-                    <span
-                      className={`font-mono-num absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold text-white ${
-                        unreadCnt > 0 ? 'bg-rose-600' : 'bg-amber-600'
-                      }`}
-                    >
-                      {badgeCount > 99 ? '99+' : badgeCount}
+                  {unreadCnt > 0 && (
+                    <span className="font-mono-num absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
+                      {unreadCnt > 99 ? '99+' : unreadCnt}
                     </span>
                   )}
                 </button>
@@ -2025,6 +2200,7 @@ export function App() {
               chatMeta={chatMeta}
               records={records}
               requestedRoomId={requestedChatRoom}
+              mobileListResetTick={chatListResetTick}
               onRoomChange={(roomId) => {
                 activeChatRoomRef.current = roomId;
               }}
@@ -2223,8 +2399,7 @@ export function App() {
             <button
               type="button"
               onClick={() => {
-                if (liveBanner.roomId) setRequestedChatRoom(liveBanner.roomId);
-                selectView(liveBanner.view);
+                selectView(liveBanner.view, liveBanner.roomId);
                 setLiveBanner(null);
               }}
               className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
@@ -2286,6 +2461,8 @@ export function App() {
         isAdmin={Boolean(isAdmin)}
         isLimitedWorker={isLimitedWorker}
         teamUsers={teamUsers}
+        clearedBeforeMs={clearedBeforeMs}
+        readBeforeMs={readBeforeMs}
         onRequestPermissions={handleRequestPermissions}
         onSendTestPush={handleSendTestPush}
         onRefreshEdge={refreshEdgeStatus}
@@ -2293,8 +2470,7 @@ export function App() {
         onClearAll={handleClearNotifications}
         onMarkAllRead={handleMarkAllRead}
         onSelectAlert={(view, roomId) => {
-          if (roomId) setRequestedChatRoom(roomId);
-          selectView(view);
+          selectView(view, roomId);
           setAlertsOpen(false);
         }}
         onSelectFleetFilter={(preset) => {

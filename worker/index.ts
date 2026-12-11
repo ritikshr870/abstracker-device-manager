@@ -54,10 +54,13 @@ interface FeedItem {
   actorEmail: string;
   actorName: string;
   targetEmail?: string;
+  targetRoles?: string[];
+  includeSelf?: boolean;
   view: string;
   roomId?: string;
   createdAt: string;
   deliveredCount: number;
+  unread?: boolean;
 }
 
 interface FleetSnapshot {
@@ -82,7 +85,6 @@ const DEFAULT_PREFS: NotificationPrefs = {
 
 const KV_VAPID_KEY = 'vapid:keys';
 const KV_SUBS_INDEX = 'subs:index';
-const KV_FEED_RECENT = 'feed:recent';
 const KV_FLEET_SNAPSHOT = 'fleet:snapshot';
 const KV_CRON_LAST_RUN = 'cron:last_run';
 const KV_CRON_LAST_ALERT = 'cron:last_alert_ms';
@@ -200,10 +202,37 @@ async function getUserPrefs(env: Env, email: string): Promise<NotificationPrefs>
   return { ...DEFAULT_PREFS, ...(saved || {}) };
 }
 
-async function appendFeedItem(env: Env, item: FeedItem): Promise<void> {
-  const existing = (await env.PUSH_KV.get<FeedItem[]>(KV_FEED_RECENT, 'json')) || [];
-  const next = [item, ...existing.filter((x) => x.id !== item.id)].slice(0, 60);
-  await env.PUSH_KV.put(KV_FEED_RECENT, JSON.stringify(next));
+function isFeedVisibleToUser(
+  item: {
+    actorEmail: string;
+    targetEmail?: string;
+    targetRoles?: string[];
+    includeSelf?: boolean;
+  },
+  userEmail: string,
+  userRole: string
+): boolean {
+  const myEmail = userEmail.trim().toLowerCase();
+  const myRole = (userRole || 'employee').trim().toLowerCase();
+  const targetEmail = (item.targetEmail || '').trim().toLowerCase();
+  const actorEmail = (item.actorEmail || '').trim().toLowerCase();
+
+  if (targetEmail) {
+    return targetEmail === myEmail;
+  }
+
+  if (!item.includeSelf && actorEmail === myEmail) {
+    return false;
+  }
+
+  if (Array.isArray(item.targetRoles) && item.targetRoles.length > 0) {
+    const allowed = item.targetRoles.map((r) => r.trim().toLowerCase());
+    if (!allowed.includes(myRole)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function isCategoryEnabled(prefs: NotificationPrefs, cat: NotificationCategory): boolean {
@@ -299,6 +328,30 @@ function summarizeDeviceLabel(ua: string, hint?: string): string {
   return 'Web Device';
 }
 
+interface FeedRow extends Record<string, SqlStorageValue> {
+  id: string;
+  category: string;
+  title: string;
+  body: string;
+  actor_email: string;
+  actor_name: string;
+  target_email: string;
+  target_roles: string;
+  include_self: number;
+  view: string;
+  room_id: string;
+  created_at: string;
+  created_ms: number;
+  delivered_count: number;
+}
+
+interface WatermarkRow extends Record<string, SqlStorageValue> {
+  email: string;
+  role: string;
+  cleared_before_ms: number;
+  read_before_ms: number;
+}
+
 interface WsAttachment {
   email: string;
   role: string;
@@ -306,10 +359,105 @@ interface WsAttachment {
   connectedAt: number;
 }
 
+function rowToFeedItem(row: FeedRow, readBeforeMs = 0): FeedItem {
+  const targetRoles = row.target_roles
+    ? row.target_roles
+        .split(',')
+        .map((r) => r.trim())
+        .filter(Boolean)
+    : undefined;
+  return {
+    id: row.id,
+    category: row.category as NotificationCategory,
+    title: row.title,
+    body: row.body,
+    actorEmail: row.actor_email,
+    actorName: row.actor_name,
+    targetEmail: row.target_email || undefined,
+    targetRoles,
+    includeSelf: row.include_self === 1,
+    view: row.view,
+    roomId: row.room_id || undefined,
+    createdAt: row.created_at,
+    deliveredCount: Number(row.delivered_count) || 0,
+    unread: Number(row.created_ms) > readBeforeMs,
+  };
+}
+
 export class NotificationHub extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    this.ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS feed_items (
+          id TEXT PRIMARY KEY,
+          category TEXT NOT NULL,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL,
+          actor_email TEXT NOT NULL,
+          actor_name TEXT NOT NULL,
+          target_email TEXT NOT NULL DEFAULT '',
+          target_roles TEXT NOT NULL DEFAULT '',
+          include_self INTEGER NOT NULL DEFAULT 0,
+          view TEXT NOT NULL DEFAULT 'devices',
+          room_id TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          created_ms INTEGER NOT NULL,
+          delivered_count INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_feed_created_ms ON feed_items(created_ms DESC);
+        CREATE TABLE IF NOT EXISTS user_watermarks (
+          email TEXT PRIMARY KEY,
+          role TEXT NOT NULL DEFAULT 'employee',
+          cleared_before_ms INTEGER NOT NULL DEFAULT 0,
+          read_before_ms INTEGER NOT NULL DEFAULT 0
+        );
+      `);
+    });
+  }
+
+  private getWatermark(email: string): { role: string; clearedBeforeMs: number; readBeforeMs: number } {
+    const clean = email.trim().toLowerCase();
+    const rows = this.ctx.storage.sql
+      .exec<WatermarkRow>(
+        'SELECT email, role, cleared_before_ms, read_before_ms FROM user_watermarks WHERE email = ?',
+        clean
+      )
+      .toArray();
+    const row = rows[0];
+    return {
+      role: row?.role || 'employee',
+      clearedBeforeMs: Number(row?.cleared_before_ms) || 0,
+      readBeforeMs: Number(row?.read_before_ms) || 0,
+    };
+  }
+
+  private upsertRole(email: string, role: string): void {
+    const clean = email.trim().toLowerCase();
+    const cleanRole = (role || 'employee').trim().toLowerCase();
+    this.ctx.storage.sql.exec(
+      `INSERT INTO user_watermarks (email, role, cleared_before_ms, read_before_ms)
+       VALUES (?, ?, 0, 0)
+       ON CONFLICT(email) DO UPDATE SET role = excluded.role`,
+      clean,
+      cleanRole
+    );
+  }
+
+  private pushSyncFrameToUser(email: string, frame: Record<string, unknown>): void {
+    const clean = email.trim().toLowerCase();
+    const packet = JSON.stringify(frame);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (!att || att.email !== clean) continue;
+      try {
+        ws.send(packet);
+      } catch {
+        // Ignore closed socket
+      }
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -319,19 +467,153 @@ export class NotificationHub extends DurableObject<Env> {
       return Response.json({ connections: this.ctx.getWebSockets().length });
     }
 
+    if (url.pathname === '/user-role' && request.method === 'POST') {
+      const body = (await request.json()) as { email?: string; role?: string };
+      if (body.email && body.role) {
+        this.upsertRole(body.email, body.role);
+      }
+      return Response.json({ ok: true });
+    }
+
+    if (url.pathname === '/inbox' && request.method === 'GET') {
+      const email = (url.searchParams.get('email') || '').trim().toLowerCase();
+      if (!email) return new Response('Missing email', { status: 400 });
+      const wm = this.getWatermark(email);
+      const role = ROOT_ADMINS.has(email)
+        ? 'admin'
+        : (url.searchParams.get('role') || wm.role || 'employee').trim().toLowerCase();
+      const sinceParam = Number(url.searchParams.get('since') || '0') || 0;
+      const effectiveSince = Math.max(sinceParam, wm.clearedBeforeMs);
+
+      const rows = this.ctx.storage.sql
+        .exec<FeedRow>(
+          `SELECT id, category, title, body, actor_email, actor_name, target_email, target_roles,
+                  include_self, view, room_id, created_at, created_ms, delivered_count
+           FROM feed_items
+           WHERE created_ms > ?
+           ORDER BY created_ms DESC
+           LIMIT 100`,
+          effectiveSince
+        )
+        .toArray();
+
+      const visible = rows
+        .filter((r) => {
+          const itemRoles = r.target_roles
+            ? r.target_roles
+                .split(',')
+                .map((x) => x.trim())
+                .filter(Boolean)
+            : undefined;
+          return isFeedVisibleToUser(
+            {
+              actorEmail: r.actor_email,
+              targetEmail: r.target_email || undefined,
+              targetRoles: itemRoles,
+              includeSelf: r.include_self === 1,
+            },
+            email,
+            role
+          );
+        })
+        .slice(0, 40)
+        .map((r) => rowToFeedItem(r, wm.readBeforeMs));
+
+      return Response.json({
+        ok: true,
+        serverTimeMs: Date.now(),
+        clearedBeforeMs: wm.clearedBeforeMs,
+        readBeforeMs: wm.readBeforeMs,
+        items: visible,
+      });
+    }
+
+    if (url.pathname === '/inbox/clear' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { email?: string; clearGlobal?: boolean };
+      const email = (body.email || '').trim().toLowerCase();
+      if (!email) return new Response('Missing email', { status: 400 });
+      const nowMs = Date.now();
+      this.ctx.storage.sql.exec(
+        `INSERT INTO user_watermarks (email, role, cleared_before_ms, read_before_ms)
+         VALUES (?, 'employee', ?, ?)
+         ON CONFLICT(email) DO UPDATE SET
+           cleared_before_ms = MAX(user_watermarks.cleared_before_ms, excluded.cleared_before_ms),
+           read_before_ms = MAX(user_watermarks.read_before_ms, excluded.read_before_ms)`,
+        email,
+        nowMs,
+        nowMs
+      );
+      this.pushSyncFrameToUser(email, {
+        type: 'inbox_sync',
+        clearedBeforeMs: nowMs,
+        readBeforeMs: nowMs,
+      });
+      return Response.json({ ok: true, clearedBeforeMs: nowMs, readBeforeMs: nowMs });
+    }
+
+    if (url.pathname === '/inbox/read-all' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { email?: string };
+      const email = (body.email || '').trim().toLowerCase();
+      if (!email) return new Response('Missing email', { status: 400 });
+      const nowMs = Date.now();
+      this.ctx.storage.sql.exec(
+        `INSERT INTO user_watermarks (email, role, cleared_before_ms, read_before_ms)
+         VALUES (?, 'employee', 0, ?)
+         ON CONFLICT(email) DO UPDATE SET
+           read_before_ms = MAX(user_watermarks.read_before_ms, excluded.read_before_ms)`,
+        email,
+        nowMs
+      );
+      this.pushSyncFrameToUser(email, {
+        type: 'inbox_sync',
+        readBeforeMs: nowMs,
+      });
+      return Response.json({ ok: true, readBeforeMs: nowMs });
+    }
+
     if (url.pathname === '/broadcast' && request.method === 'POST') {
-      const alert = (await request.json()) as FeedItem & { includeSelf?: boolean };
+      const alert = (await request.json()) as FeedItem;
+      const createdMs = Date.parse(alert.createdAt) || Date.now();
+      const targetEmail = (alert.targetEmail || '').trim().toLowerCase();
+      const targetRolesStr = Array.isArray(alert.targetRoles)
+        ? alert.targetRoles.map((r) => r.trim().toLowerCase()).filter(Boolean).join(',')
+        : '';
+
+      this.ctx.storage.sql.exec(
+        `INSERT OR REPLACE INTO feed_items
+         (id, category, title, body, actor_email, actor_name, target_email, target_roles,
+          include_self, view, room_id, created_at, created_ms, delivered_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        alert.id,
+        alert.category,
+        alert.title,
+        alert.body,
+        alert.actorEmail.toLowerCase(),
+        alert.actorName,
+        targetEmail,
+        targetRolesStr,
+        alert.includeSelf ? 1 : 0,
+        alert.view || 'devices',
+        alert.roomId || '',
+        alert.createdAt,
+        createdMs,
+        Number(alert.deliveredCount) || 0
+      );
+
+      this.ctx.storage.sql.exec(
+        `DELETE FROM feed_items
+         WHERE id NOT IN (SELECT id FROM feed_items ORDER BY created_ms DESC LIMIT 150)`
+      );
+
       const sockets = this.ctx.getWebSockets();
-      const packet = JSON.stringify({ type: 'alert', alert });
+      const packet = JSON.stringify({ type: 'alert', alert: { ...alert, unread: true } });
       let sent = 0;
 
       for (const ws of sockets) {
         if (ws.readyState !== WebSocket.OPEN) continue;
         const att = ws.deserializeAttachment() as WsAttachment | null;
         if (!att) continue;
-        if (alert.targetEmail) {
-          if (att.email !== alert.targetEmail.toLowerCase()) continue;
-        } else if (!alert.includeSelf && alert.category !== 'broadcast' && att.email === alert.actorEmail.toLowerCase()) {
+        if (!isFeedVisibleToUser(alert, att.email, att.role)) {
           continue;
         }
         try {
@@ -346,7 +628,10 @@ export class NotificationHub extends DurableObject<Env> {
 
     if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const email = (url.searchParams.get('email') || '').toLowerCase();
-      const role = url.searchParams.get('role') || 'employee';
+      const wm = email ? this.getWatermark(email) : null;
+      const role = ROOT_ADMINS.has(email)
+        ? 'admin'
+        : (url.searchParams.get('role') || wm?.role || 'employee').toLowerCase();
       const clientId = url.searchParams.get('clientId') || 'client';
       if (!email) {
         return new Response('Missing verified email', { status: 401 });
@@ -364,7 +649,7 @@ export class NotificationHub extends DurableObject<Env> {
         connectedAt: Date.now(),
       };
       server.serializeAttachment(attachment);
-      server.send(JSON.stringify({ type: 'connected', email, ts: Date.now() }));
+      server.send(JSON.stringify({ type: 'connected', email, role, ts: Date.now() }));
 
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -457,10 +742,17 @@ export default {
         }
 
         const clientId = url.searchParams.get('clientId') || 'client';
+        const roleOverride = (url.searchParams.get('role') || '').trim().toLowerCase();
         const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
         const hubUrl = new URL('https://hub/ws');
         hubUrl.searchParams.set('email', wsEmail);
-        hubUrl.searchParams.set('role', wsRole);
+        if (ROOT_ADMINS.has(wsEmail)) {
+          hubUrl.searchParams.set('role', 'admin');
+        } else if (roleOverride && ['admin', 'supervisor', 'employee', 'viewer'].includes(roleOverride)) {
+          hubUrl.searchParams.set('role', roleOverride);
+        } else {
+          hubUrl.searchParams.set('role', wsRole);
+        }
         hubUrl.searchParams.set('clientId', clientId);
 
         const forwardReq = new Request(hubUrl.toString(), request);
@@ -476,41 +768,48 @@ export default {
         });
       }
 
-      // 2b. Device-Token OR Bearer Feed Poller (Used by Android WorkManager & Edge Sync fallback)
+      // 2b. Device-Token OR Bearer Feed Poller (Used by Android Service & Catch-up Sync)
       if (request.method === 'GET' && url.pathname === '/api/push/apk-feed') {
         const authHdr = request.headers.get('Authorization') || '';
         let feedUserEmail = '';
+        let feedUserRole = '';
         if (authHdr.startsWith('Device ')) {
           const tok = authHdr.slice(7).trim();
           const rec = tok ? await env.PUSH_KV.get<ApkDeviceTokenRecord>(`apk_tok:${tok}`, 'json') : null;
-          if (rec?.email) feedUserEmail = rec.email.toLowerCase();
+          if (rec?.email) {
+            feedUserEmail = rec.email.toLowerCase();
+            feedUserRole = rec.role || 'employee';
+          }
         } else if (authHdr.startsWith('Bearer ')) {
           const fb = await verifyFirebaseAuth(request, env);
-          if (fb?.email) feedUserEmail = fb.email;
+          if (fb?.email) {
+            feedUserEmail = fb.email;
+            feedUserRole = ROOT_ADMINS.has(fb.email) ? 'admin' : '';
+          }
         }
         if (!feedUserEmail) {
           return jsonResponse(request, { error: 'Unauthorized device token' }, 401);
         }
 
         const sinceMs = Number(url.searchParams.get('since') || '0') || 0;
-        const [feed, prefs] = await Promise.all([
-          env.PUSH_KV.get<FeedItem[]>(KV_FEED_RECENT, 'json'),
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
+        const inboxUrl = new URL('https://hub/inbox');
+        inboxUrl.searchParams.set('email', feedUserEmail);
+        if (feedUserRole) inboxUrl.searchParams.set('role', feedUserRole);
+        inboxUrl.searchParams.set('since', String(sinceMs));
+
+        const [inboxData, prefs] = await Promise.all([
+          hub.fetch(new Request(inboxUrl.toString())).then((r) => r.json() as Promise<{ ok?: boolean; serverTimeMs?: number; items?: FeedItem[] }>),
           getUserPrefs(env, feedUserEmail),
         ]);
 
-        const items = (Array.isArray(feed) ? feed : []).filter((item) => {
-          const ts = Date.parse(item.createdAt);
-          if (Number.isNaN(ts) || ts <= sinceMs) return false;
-          if (item.targetEmail && item.targetEmail.toLowerCase() !== feedUserEmail) return false;
-          if (!item.targetEmail && item.actorEmail.toLowerCase() === feedUserEmail && item.category !== 'broadcast') {
-            return false;
-          }
-          return isCategoryEnabled(prefs, item.category);
-        });
+        const items = (Array.isArray(inboxData?.items) ? inboxData.items : []).filter((item) =>
+          isCategoryEnabled(prefs, item.category)
+        );
 
         return jsonResponse(request, {
           ok: true,
-          serverTimeMs: Date.now(),
+          serverTimeMs: inboxData?.serverTimeMs || Date.now(),
           items: items.slice(0, 20),
         });
       }
@@ -521,20 +820,28 @@ export default {
         return jsonResponse(request, { error: 'Authentication required' }, 401);
       }
 
-      // 3. Get Push Status, Devices, Preferences & Inbox
+      // 3. Get Push Status, Devices, Preferences & Per-User Inbox
       if (request.method === 'GET' && url.pathname === '/api/push/status') {
-        const [subs, prefs, feed, lastCron, snapshot] = await Promise.all([
+        const requestedRole = (url.searchParams.get('role') || '').trim().toLowerCase();
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
+        const inboxUrl = new URL('https://hub/inbox');
+        inboxUrl.searchParams.set('email', user.email);
+        if (ROOT_ADMINS.has(user.email)) {
+          inboxUrl.searchParams.set('role', 'admin');
+        } else if (requestedRole) {
+          inboxUrl.searchParams.set('role', requestedRole);
+        }
+
+        const [subs, prefs, inboxData, lastCron, snapshot] = await Promise.all([
           getSubsIndex(env),
           getUserPrefs(env, user.email),
-          env.PUSH_KV.get<FeedItem[]>(KV_FEED_RECENT, 'json'),
+          hub.fetch(new Request(inboxUrl.toString())).then((r) => r.json() as Promise<{ items?: FeedItem[]; clearedBeforeMs?: number; readBeforeMs?: number }>),
           env.PUSH_KV.get<Record<string, unknown>>(KV_CRON_LAST_RUN, 'json'),
           env.PUSH_KV.get<FleetSnapshot>(KV_FLEET_SNAPSHOT, 'json'),
         ]);
 
         const myDevices = subs.filter((s) => s.email === user.email);
-        const visibleFeed = (Array.isArray(feed) ? feed : []).filter(
-          (item) => !item.targetEmail || item.targetEmail === user.email || item.actorEmail === user.email
-        );
+        const visibleFeed = Array.isArray(inboxData?.items) ? inboxData.items : [];
 
         return jsonResponse(request, {
           ok: true,
@@ -544,6 +851,8 @@ export default {
           teamSubscribedUsersCount: new Set(subs.map((s) => s.email)).size,
           prefs,
           feed: visibleFeed.slice(0, 40),
+          clearedBeforeMs: inboxData?.clearedBeforeMs || 0,
+          readBeforeMs: inboxData?.readBeforeMs || 0,
           lastCron,
           fleetSnapshot: snapshot,
         });
@@ -591,6 +900,15 @@ export default {
         const nextIndex = [meta, ...existingIndex.filter((item) => item.id !== id)].slice(0, 250);
         await env.PUSH_KV.put(KV_SUBS_INDEX, JSON.stringify(nextIndex));
 
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
+        ctx.waitUntil(
+          hub.fetch(new Request('https://hub/user-role', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: user.email, role: meta.role }),
+          })).catch(() => {})
+        );
+
         return jsonResponse(request, {
           ok: true,
           id,
@@ -609,6 +927,7 @@ export default {
           userName?: string;
           userRole?: string;
           deviceLabel?: string;
+          existingDeviceToken?: string;
         };
 
         const rawId = String(body.clientId || crypto.randomUUID()).trim().slice(0, 96);
@@ -638,24 +957,49 @@ export default {
         };
 
         const nextIndex = [meta, ...existingIndex.filter((item) => item.id !== id)].slice(0, 250);
-        await env.PUSH_KV.put(KV_SUBS_INDEX, JSON.stringify(nextIndex));
+        const shouldUpdateIndex =
+          !prevMeta ||
+          prevMeta.role !== meta.role ||
+          prevMeta.name !== meta.name ||
+          Date.now() - Date.parse(prevMeta.updatedAt) > 6 * 3600 * 1000;
+        if (shouldUpdateIndex) {
+          await env.PUSH_KV.put(KV_SUBS_INDEX, JSON.stringify(nextIndex));
+        }
+
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
+        ctx.waitUntil(
+          hub.fetch(new Request('https://hub/user-role', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: user.email, role: meta.role }),
+          })).catch(() => {})
+        );
 
         let deviceToken: string | undefined;
         if (channel === 'android-apk') {
-          const rand = crypto.getRandomValues(new Uint8Array(24));
-          const hex = Array.from(rand).map((b) => b.toString(16).padStart(2, '0')).join('');
-          deviceToken = `apk_${hex}`;
-          const tokRecord: ApkDeviceTokenRecord = {
-            id,
-            uid: user.uid,
-            email: user.email,
-            name: meta.name,
-            role: meta.role,
-            createdAt: now,
-          };
-          await env.PUSH_KV.put(`apk_tok:${deviceToken}`, JSON.stringify(tokRecord), {
-            expirationTtl: 60 * 24 * 3600,
-          });
+          const candidate = (body.existingDeviceToken || '').trim();
+          if (candidate.startsWith('apk_')) {
+            const existingTok = await env.PUSH_KV.get<ApkDeviceTokenRecord>(`apk_tok:${candidate}`, 'json');
+            if (existingTok && existingTok.email.toLowerCase() === user.email && existingTok.role === meta.role) {
+              deviceToken = candidate;
+            }
+          }
+          if (!deviceToken) {
+            const rand = crypto.getRandomValues(new Uint8Array(24));
+            const hex = Array.from(rand).map((b) => b.toString(16).padStart(2, '0')).join('');
+            deviceToken = `apk_${hex}`;
+            const tokRecord: ApkDeviceTokenRecord = {
+              id,
+              uid: user.uid,
+              email: user.email,
+              name: meta.name,
+              role: meta.role,
+              createdAt: now,
+            };
+            await env.PUSH_KV.put(`apk_tok:${deviceToken}`, JSON.stringify(tokRecord), {
+              expirationTtl: 60 * 24 * 3600,
+            });
+          }
         }
 
         return jsonResponse(request, {
@@ -718,7 +1062,7 @@ export default {
         return jsonResponse(request, { ok: true, prefs: updated });
       }
 
-      // 7. Dispatch Background Push Notification + Record in Edge Feed
+      // 7. Dispatch Background Push Notification + Record in Durable Object Inbox
       if (request.method === 'POST' && url.pathname === '/api/push/dispatch') {
         const body = (await request.json()) as {
           category?: NotificationCategory;
@@ -727,6 +1071,7 @@ export default {
           tag?: string;
           actorName?: string;
           targetEmail?: string;
+          targetRoles?: string[];
           view?: string;
           roomId?: string;
           includeSelf?: boolean;
@@ -740,6 +1085,10 @@ export default {
         }
 
         const targetEmail = body.targetEmail ? body.targetEmail.trim().toLowerCase() : undefined;
+        const targetRoles = Array.isArray(body.targetRoles) && body.targetRoles.length > 0
+          ? body.targetRoles.map((r) => String(r).trim().toLowerCase()).filter(Boolean)
+          : undefined;
+        const includeSelf = Boolean(body.includeSelf);
         const subs = await getSubsIndex(env);
 
         const uniqueEmails = Array.from(new Set(subs.map((s) => s.email)));
@@ -751,9 +1100,13 @@ export default {
         );
 
         const eligible = subs.filter((s) => {
-          if (targetEmail) {
-            if (s.email !== targetEmail) return false;
-          } else if (!body.includeSelf && s.email === user.email) {
+          if (
+            !isFeedVisibleToUser(
+              { actorEmail: user.email, targetEmail, targetRoles, includeSelf },
+              s.email,
+              s.role
+            )
+          ) {
             return false;
           }
           const prefs = prefsMap.get(s.email) || DEFAULT_PREFS;
@@ -768,6 +1121,8 @@ export default {
           actorEmail: user.email,
           actorName: (body.actorName || user.displayName).slice(0, 64),
           targetEmail,
+          targetRoles,
+          includeSelf,
           view: body.view || 'devices',
           roomId: body.roomId,
           createdAt: new Date().toISOString(),
@@ -789,16 +1144,12 @@ export default {
         const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
         ctx.waitUntil(
           Promise.all([
-            appendFeedItem(env, feedItem),
             hub
               .fetch(
                 new Request('https://hub/broadcast', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    ...feedItem,
-                    includeSelf: Boolean(body.includeSelf),
-                  }),
+                  body: JSON.stringify(feedItem),
                 })
               )
               .catch(() => {}),
@@ -813,22 +1164,46 @@ export default {
         }, 202);
       }
 
-      // 8. Clear Edge Alert Feed (Admin only or clears empty acknowledgment)
-      if (request.method === 'DELETE' && url.pathname === '/api/push/feed') {
-        if (!ROOT_ADMINS.has(user.email)) {
-          return jsonResponse(request, { error: 'Only admins can clear global alert history' }, 403);
-        }
-        await env.PUSH_KV.put(KV_FEED_RECENT, JSON.stringify([]));
-        return jsonResponse(request, { ok: true });
+      // 8. Clear Authenticated User's Notification Inbox (Allowed for ALL users, persisted per user in DO SQLite)
+      if (
+        (request.method === 'DELETE' && url.pathname === '/api/push/feed') ||
+        (request.method === 'POST' && url.pathname === '/api/push/inbox/clear')
+      ) {
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
+        const res = await hub
+          .fetch(
+            new Request('https://hub/inbox/clear', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email: user.email }),
+            })
+          )
+          .then((r) => r.json() as Promise<{ ok: boolean; clearedBeforeMs: number; readBeforeMs: number }>);
+        return jsonResponse(request, res);
       }
 
-      // 9. Send Synchronous Real Web Push Test to Caller's Registered Devices
+      // 8b. Mark All Read for Authenticated User in DO SQLite
+      if (request.method === 'POST' && url.pathname === '/api/push/inbox/read-all') {
+        const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
+        const res = await hub
+          .fetch(
+            new Request('https://hub/inbox/read-all', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email: user.email }),
+            })
+          )
+          .then((r) => r.json() as Promise<{ ok: boolean; readBeforeMs: number }>);
+        return jsonResponse(request, res);
+      }
+
+      // 9. Send Synchronous Real Push Test ONLY to Caller's Devices
       if (request.method === 'POST' && url.pathname === '/api/push/test') {
         const subs = await getSubsIndex(env);
         const mine = subs.filter((s) => s.email === user.email);
         const testPayload: WebPushPayload = {
           title: 'ABSTracker Edge Push Verified',
-          body: `Background push delivered via Cloudflare Workers at ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}.`,
+          body: `Instant alert delivered via Cloudflare at ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}.`,
           tag: `test-${Date.now()}`,
           category: 'broadcast',
           data: {
@@ -847,24 +1222,22 @@ export default {
           actorEmail: user.email,
           actorName: user.displayName,
           targetEmail: user.email,
+          includeSelf: true,
           view: 'chat',
           roomId: 'general',
           createdAt: new Date().toISOString(),
           deliveredCount: result.delivered,
         };
         const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
-        await Promise.all([
-          appendFeedItem(env, testFeed),
-          hub
-            .fetch(
-              new Request('https://hub/broadcast', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...testFeed, includeSelf: true }),
-              })
-            )
-            .catch(() => {}),
-        ]);
+        await hub
+          .fetch(
+            new Request('https://hub/broadcast', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(testFeed),
+            })
+          )
+          .catch(() => {});
 
         return jsonResponse(request, {
           ok: true,
@@ -968,23 +1341,21 @@ export default {
           body: payload.body,
           actorEmail: 'system@abstracker.in',
           actorName: 'Scheduled Monitor',
+          includeSelf: true,
           view: 'devices',
           createdAt: new Date(nowMs).toISOString(),
           deliveredCount: out.delivered,
         };
         const hub = env.NOTIF_HUB.get(env.NOTIF_HUB.idFromName('global-hub'));
-        await Promise.all([
-          appendFeedItem(env, cronFeed),
-          hub
-            .fetch(
-              new Request('https://hub/broadcast', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...cronFeed, includeSelf: true }),
-              })
-            )
-            .catch(() => {}),
-        ]);
+        await hub
+          .fetch(
+            new Request('https://hub/broadcast', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(cronFeed),
+            })
+          )
+          .catch(() => {});
         await env.PUSH_KV.put(
           KV_CRON_LAST_RUN,
           JSON.stringify({

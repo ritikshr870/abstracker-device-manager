@@ -25,6 +25,8 @@ const RECORD_TEXT_FIELDS: EditableTextField[] = [
   'mobileNumber',
   'vehicleType',
   'vehicleNumber',
+  'vahanTagStatus',
+  'vahanTaggedVehicle',
   'dealerName',
   'simNumber',
   'model',
@@ -51,6 +53,8 @@ const BULK_FIELDS: EditableTextField[] = [
   'billNetwork',
   'model',
   'vehicleType',
+  'vahanTagStatus',
+  'vahanTaggedVehicle',
 ];
 
 let detectedMode: StorageMode | null = null;
@@ -125,6 +129,13 @@ function sanitizeClientRecord(input: Partial<SimRecord>): Omit<SimRecord, 'id' |
     clean[field] = cleanFieldValue(input[field]);
   }
   if (clean.vehicleNumber) clean.vehicleNumber = clean.vehicleNumber.toUpperCase();
+  if (clean.vahanTaggedVehicle) clean.vahanTaggedVehicle = clean.vahanTaggedVehicle.toUpperCase();
+  if (clean.vahanTaggedVehicle && !clean.vahanTagStatus) {
+    clean.vahanTagStatus = 'Other Vehicle';
+  }
+  if (clean.vahanTagStatus && clean.vahanTagStatus !== 'Other Vehicle') {
+    clean.vahanTaggedVehicle = '';
+  }
   if (!clean.simStatus) clean.simStatus = 'Provisioned';
   return clean as Omit<SimRecord, 'id' | 'updatedAt'>;
 }
@@ -224,7 +235,7 @@ export async function bulkUpdateSimRecords(
     const db = readStaticDb();
     const idSet = new Set(ids);
     const now = new Date().toISOString();
-    const normalizedPatch: Partial<SimRecord> = {};
+    const normalizedPatch: Record<string, string> = {};
     for (const field of BULK_FIELDS) {
       if (patch[field] !== undefined) {
         const raw = patch[field];
@@ -236,11 +247,23 @@ export async function bulkUpdateSimRecords(
         }
       }
     }
+    if (normalizedPatch.vahanTaggedVehicle) {
+      normalizedPatch.vahanTaggedVehicle = normalizedPatch.vahanTaggedVehicle.toUpperCase();
+      if (normalizedPatch.vahanTagStatus === undefined) {
+        normalizedPatch.vahanTagStatus = 'Other Vehicle';
+      }
+    }
+    if (
+      normalizedPatch.vahanTagStatus !== undefined &&
+      normalizedPatch.vahanTagStatus !== 'Other Vehicle'
+    ) {
+      normalizedPatch.vahanTaggedVehicle = '';
+    }
     let count = 0;
     db.records = db.records.map((rec) => {
       if (!idSet.has(rec.id)) return rec;
       count++;
-      return { ...rec, ...normalizedPatch, updatedAt: now };
+      return { ...rec, ...(normalizedPatch as Partial<SimRecord>), updatedAt: now };
     });
     db.updatedAt = now;
     writeStaticDb(db);
@@ -320,8 +343,9 @@ export async function importSimRecords(
         if (idx !== undefined) {
           const existing = db.records[idx];
           const merged: SimRecord = { ...existing, updatedAt: now };
+          const mergedMap = merged as unknown as Record<string, string | undefined>;
           for (const field of RECORD_TEXT_FIELDS) {
-            if (item[field]) merged[field] = item[field];
+            if (item[field]) mergedMap[field] = item[field];
           }
           db.records[idx] = merged;
         } else {

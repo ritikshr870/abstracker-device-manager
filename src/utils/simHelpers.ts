@@ -6,6 +6,7 @@ import type {
   SimRecord,
   SortDirection,
   SortField,
+  VahanTagStatus,
 } from '../types/sim';
 
 /** Clean raw spreadsheet or user string values, stripping Excel NaN/null artifacts. */
@@ -14,6 +15,37 @@ export function cleanFieldValue(val: unknown): string {
   const s = String(val).trim();
   if (!s || /^nan$/i.test(s) || /^null$/i.test(s) || /^undefined$/i.test(s)) return '';
   return s.replace(/\s+/g, ' ');
+}
+
+/** Normalize raw spreadsheet/UI Vahan tag strings into canonical VahanTagStatus values. */
+export function normalizeVahanTagStatus(val: unknown): VahanTagStatus {
+  const raw = cleanFieldValue(val).toLowerCase();
+  if (!raw) return '';
+  if (raw.includes('other') || raw.includes('diff') || raw.includes('another')) {
+    return 'Other Vehicle';
+  }
+  if (
+    raw === 'not tagged' ||
+    raw === 'not tag' ||
+    raw === 'untagged' ||
+    raw === 'no' ||
+    raw === 'false' ||
+    raw.includes('not tag') ||
+    raw.includes('untag')
+  ) {
+    return 'Not Tagged';
+  }
+  if (
+    raw === 'tagged' ||
+    raw === 'tag' ||
+    raw === 'yes' ||
+    raw === 'true' ||
+    raw.includes('same') ||
+    raw.includes('tagged')
+  ) {
+    return 'Tagged';
+  }
+  return '';
 }
 
 export function cleanDigitField(val: unknown): string {
@@ -237,6 +269,8 @@ const EXPORT_COLUMNS: { header: string; get: (r: SimRecord) => string; textForma
   { header: 'Mobile Number', get: (r) => r.mobileNumber, textFormat: true, width: 15 },
   { header: 'Vehicle Number', get: (r) => r.vehicleNumber, width: 18 },
   { header: 'Vehicle Type', get: (r) => r.vehicleType, width: 13 },
+  { header: 'Vahan Tag', get: (r) => r.vahanTagStatus || '', width: 15 },
+  { header: 'Vahan Tagged Vehicle', get: (r) => r.vahanTaggedVehicle || '', width: 20 },
   { header: 'Dealer Name', get: (r) => r.dealerName, width: 20 },
   { header: 'IMEI', get: (r) => r.imei, textFormat: true, width: 19 },
   { header: 'Vahan Sr No', get: (r) => r.vahanSrNo, textFormat: true, width: 23 },
@@ -337,6 +371,14 @@ export async function parseSpreadsheetFile(file: File): Promise<Partial<SimRecor
     const mobileNumber = cleanDigitField(m.mobilenumber ?? m.mobile ?? m.phone ?? m.phonenumber);
     const vehicleType = cleanFieldValue(m.vehicletype ?? m.whichvehicle);
     const vehicleNumber = cleanFieldValue(m.vehiclenumber ?? m.carnumber ?? m.vehicleno).toUpperCase();
+    const rawVahanTaggedVeh = cleanFieldValue(
+      m.vahantaggedvehicle ?? m.othervehicle ?? m.othervehicleno ?? m.taggedvehicle
+    ).toUpperCase();
+    let vahanTagStatus = normalizeVahanTagStatus(
+      m.vahantagstatus ?? m.vahantag ?? m.vehicletagstatus ?? m.vehicletag
+    );
+    if (rawVahanTaggedVeh && !vahanTagStatus) vahanTagStatus = 'Other Vehicle';
+    const vahanTaggedVehicle = vahanTagStatus === 'Other Vehicle' ? rawVahanTaggedVeh : '';
     // Handles shifted Coupon/Fiting By header cleanly
     const dealerName = cleanFieldValue(m.dealername ?? m.fitingby ?? m.fittingby ?? m.dealer ?? m.coupon);
     const simNumber = cleanDigitField(m.simnumber ?? m.simno);
@@ -364,6 +406,8 @@ export async function parseSpreadsheetFile(file: File): Promise<Partial<SimRecor
       mobileNumber,
       vehicleType,
       vehicleNumber,
+      vahanTagStatus,
+      vahanTaggedVehicle,
       dealerName,
       simNumber,
       model,

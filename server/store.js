@@ -15,6 +15,8 @@ const TEXT_FIELDS = [
   'mobileNumber',
   'vehicleType',
   'vehicleNumber',
+  'vahanTagStatus',
+  'vahanTaggedVehicle',
   'dealerName',
   'simNumber',
   'model',
@@ -41,6 +43,8 @@ const BULK_UPDATABLE_FIELDS = [
   'billNetwork',
   'model',
   'vehicleType',
+  'vahanTagStatus',
+  'vahanTaggedVehicle',
 ];
 
 /**
@@ -151,6 +155,13 @@ export function sanitizeRecordInput(input) {
   if (out.vehicleNumber) {
     out.vehicleNumber = out.vehicleNumber.toUpperCase();
   }
+  if (out.vahanTaggedVehicle) {
+    out.vahanTaggedVehicle = out.vahanTaggedVehicle.toUpperCase();
+    if (!out.vahanTagStatus) out.vahanTagStatus = 'Other Vehicle';
+  }
+  if (out.vahanTagStatus && out.vahanTagStatus !== 'Other Vehicle') {
+    out.vahanTaggedVehicle = '';
+  }
   if (!out.simStatus) {
     out.simStatus = 'Provisioned';
   }
@@ -222,6 +233,18 @@ export function bulkUpdateRecords(ids, patch) {
         normalizedPatch[field] = patch[field] === '__CLEAR__' ? '' : val;
       }
     }
+  }
+  if (normalizedPatch.vahanTaggedVehicle) {
+    normalizedPatch.vahanTaggedVehicle = normalizedPatch.vahanTaggedVehicle.toUpperCase();
+    if (normalizedPatch.vahanTagStatus === undefined) {
+      normalizedPatch.vahanTagStatus = 'Other Vehicle';
+    }
+  }
+  if (
+    normalizedPatch.vahanTagStatus !== undefined &&
+    normalizedPatch.vahanTagStatus !== 'Other Vehicle'
+  ) {
+    normalizedPatch.vahanTaggedVehicle = '';
   }
 
   db.records = db.records.map((rec) => {

@@ -69,6 +69,7 @@ import type {
   SimRecord,
   SortDirection,
   SortField,
+  VahanTagStatus,
 } from './types/sim';
 import {
   addYearsDDMMYYYY,
@@ -154,6 +155,7 @@ const INITIAL_FILTERS: FilterState = {
   assignment: 'all',
   billTenure: '',
   expiryWindow: 'all',
+  vahanTag: '',
 };
 
 const VIEW_TITLES: Record<ActiveView, string> = {
@@ -942,7 +944,7 @@ export function App() {
     const q = filters.search.trim().toLowerCase();
     const filtered = records.filter((r) => {
       if (q) {
-        const hay = `${r.customerName} ${r.mobileNumber} ${r.customerAddress || ''} ${r.vehicleNumber} ${r.vehicleType} ${r.dealerName} ${r.dealerPhone || ''} ${r.imei} ${r.vahanSrNo} ${r.simNumber} ${r.esim} ${r.paymentStatus} ${r.billNetwork} ${r.model}`.toLowerCase();
+        const hay = `${r.customerName} ${r.mobileNumber} ${r.customerAddress || ''} ${r.vehicleNumber} ${r.vehicleType} ${r.vahanTagStatus || ''} ${r.vahanTaggedVehicle || ''} ${r.dealerName} ${r.dealerPhone || ''} ${r.imei} ${r.vahanSrNo} ${r.simNumber} ${r.esim} ${r.paymentStatus} ${r.billNetwork} ${r.model}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (filters.assignment === 'assigned' && !isRecordAssigned(r)) return false;
@@ -962,6 +964,14 @@ export function App() {
       }
       if (filters.billTenure && r.billTenure !== filters.billTenure) return false;
       if (!matchesExpiryWindow(r, filters.expiryWindow)) return false;
+      if (filters.vahanTag === '__NONE__' && (r.vahanTagStatus || '') !== '') return false;
+      if (
+        filters.vahanTag &&
+        filters.vahanTag !== '__NONE__' &&
+        (r.vahanTagStatus || '') !== filters.vahanTag
+      ) {
+        return false;
+      }
       return true;
     });
     return sortRecords(filtered, sortField, sortDirection);
@@ -995,7 +1005,8 @@ export function App() {
     filters.paymentStatus !== '' ||
     filters.assignment !== 'all' ||
     filters.billTenure !== '' ||
-    filters.expiryWindow !== 'all';
+    filters.expiryWindow !== 'all' ||
+    filters.vahanTag !== '';
 
   const updateFilter = <K extends keyof FilterState>(key: K, val: FilterState[K]) => {
     setFilters((prev) => ({ ...prev, [key]: val }));
@@ -1029,10 +1040,10 @@ export function App() {
 
   const activeKpiPreset = React.useMemo(() => {
     if (!hasActiveFilters) return 'all';
-    if (filters.simStatus === 'Active' && filters.assignment === 'all' && !filters.paymentStatus) return 'active';
-    if (filters.simStatus === '__INACTIVE__' && filters.assignment === 'all' && !filters.paymentStatus) return 'inactive';
-    if (filters.assignment === 'assigned' && !filters.simStatus && !filters.paymentStatus) return 'assigned';
-    if (filters.paymentStatus === 'Due' && !filters.simStatus && filters.assignment === 'all') return 'due';
+    if (filters.simStatus === 'Active' && filters.assignment === 'all' && !filters.paymentStatus && !filters.vahanTag) return 'active';
+    if (filters.simStatus === '__INACTIVE__' && filters.assignment === 'all' && !filters.paymentStatus && !filters.vahanTag) return 'inactive';
+    if (filters.assignment === 'assigned' && !filters.simStatus && !filters.paymentStatus && !filters.vahanTag) return 'assigned';
+    if (filters.paymentStatus === 'Due' && !filters.simStatus && filters.assignment === 'all' && !filters.vahanTag) return 'due';
     return '';
   }, [hasActiveFilters, filters]);
 
@@ -1214,6 +1225,31 @@ export function App() {
         actorName: portalUser.name,
         view: 'devices',
       });
+    } catch (err) {
+      showToast(formatAuthError(err), 'err');
+    }
+  };
+
+  const handleUpdateVahanTag = async (
+    record: SimRecord,
+    vahanTagStatus: VahanTagStatus,
+    vahanTaggedVehicle = ''
+  ) => {
+    if (!portalUser || !canEdit) return;
+    const cleanOther = vahanTagStatus === 'Other Vehicle' ? vahanTaggedVehicle.trim().toUpperCase() : '';
+    try {
+      await updateDeviceRecord(
+        record,
+        { vahanTagStatus, vahanTaggedVehicle: cleanOther },
+        portalUser,
+        records
+      );
+      const label = record.vehicleNumber || record.customerName || record.imei;
+      const tagLabel =
+        vahanTagStatus === 'Other Vehicle'
+          ? `Other Vehicle${cleanOther ? ` (${cleanOther})` : ''}`
+          : vahanTagStatus || 'Cleared';
+      showToast(`Vahan tag updated (${tagLabel}) for ${label}`);
     } catch (err) {
       showToast(formatAuthError(err), 'err');
     }
@@ -1914,7 +1950,7 @@ export function App() {
                       type="text"
                       value={filters.search}
                       onChange={(e) => updateFilter('search', e.target.value)}
-                      placeholder="Search customer, phone, vehicle, dealer, IMEI..."
+                      placeholder="Search customer, phone, vehicle, Vahan tag, IMEI..."
                       className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-8 pl-9 text-sm outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-900"
                     />
                     {filters.search && (
@@ -2001,6 +2037,18 @@ export function App() {
                     <option value="year2027">2027</option>
                     <option value="year2028">2028</option>
                     <option value="none">Not Activated</option>
+                  </select>
+
+                  <select
+                    value={filters.vahanTag}
+                    onChange={(e) => updateFilter('vahanTag', e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <option value="">All Vahan Tags</option>
+                    <option value="Tagged">Vahan Tagged</option>
+                    <option value="Not Tagged">Not Tagged</option>
+                    <option value="Other Vehicle">Other Vehicle</option>
+                    <option value="__NONE__">Tag Not Set</option>
                   </select>
 
                   {hasActiveFilters && (
@@ -2287,6 +2335,7 @@ export function App() {
         onMarkPaid={handleMarkPaid}
         onToggleSimStatus={handleToggleSimStatus}
         onRenewPlan={handleRenewPlan}
+        onUpdateVahanTag={handleUpdateVahanTag}
       />
 
       {canEdit && (

@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SimRecord } from '../types/sim';
-import { StatusBadge, PaymentBadge } from './Badges';
+import { StatusBadge, PaymentBadge, VahanTagBadge } from './Badges';
 
 interface CustomersViewProps {
   records: SimRecord[];
@@ -64,7 +64,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         return false;
       }
       if (q) {
-        const hay = `${r.customerName} ${r.mobileNumber} ${r.customerAddress || ''} ${r.vehicleNumber} ${r.dealerName} ${r.imei}`.toLowerCase();
+        const hay = `${r.customerName} ${r.mobileNumber} ${r.customerAddress || ''} ${r.vehicleNumber} ${r.vahanTagStatus || ''} ${r.vahanTaggedVehicle || ''} ${r.dealerName} ${r.imei}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -194,6 +194,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                           {r.vehicleNumber}
                         </span>
                       )}
+                      <VahanTagBadge status={r.vahanTagStatus} otherVehicle={r.vahanTaggedVehicle} compact />
                     </div>
                   </div>
                   <StatusBadge status={r.simStatus} />
@@ -312,9 +313,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                         <CarFront className="h-3.5 w-3.5 text-slate-400" />
                         {r.vehicleNumber || '—'}
                       </div>
-                      {r.vehicleType && (
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {r.vehicleType}
+                      {(r.vehicleType || r.vahanTagStatus || r.vahanTaggedVehicle) && (
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          {r.vehicleType && (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {r.vehicleType}
+                            </span>
+                          )}
+                          <VahanTagBadge status={r.vahanTagStatus} otherVehicle={r.vahanTaggedVehicle} compact />
                         </div>
                       )}
                     </td>

@@ -116,3 +116,51 @@ export const ExpiryPill: React.FC<{ activation: string; expiry: string }> = ({ a
   };
   return <span className={`text-[11px] font-medium ${colorMap[health.state]}`}>{health.label}</span>;
 };
+
+export const VahanTagBadge: React.FC<{
+  status?: string;
+  otherVehicle?: string;
+  compact?: boolean;
+}> = ({ status, otherVehicle, compact = false }) => {
+  const s = (status || '').trim();
+  const other = (otherVehicle || '').trim().toUpperCase();
+  if (!s && !other) return null;
+
+  if (s === 'Other Vehicle' || (!s && other)) {
+    return (
+      <span
+        title={other ? `Tagged on other vehicle (${other}) on Vahan` : 'Tagged on another vehicle on Vahan'}
+        className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:border-indigo-800/80 dark:bg-indigo-950/60 dark:text-indigo-300"
+      >
+        <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+        {other ? `Vahan: ${other}` : compact ? 'Other Veh' : 'Other Vehicle'}
+      </span>
+    );
+  }
+
+  if (s === 'Not Tagged') {
+    return (
+      <span
+        title="Not Tagged on Vahan"
+        className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:border-rose-800/80 dark:bg-rose-950/60 dark:text-rose-300"
+      >
+        <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+        Not Tagged
+      </span>
+    );
+  }
+
+  if (s === 'Tagged') {
+    return (
+      <span
+        title="Tagged on Vahan"
+        className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-800/80 dark:bg-emerald-950/60 dark:text-emerald-300"
+      >
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+        Vahan Tagged
+      </span>
+    );
+  }
+
+  return null;
+};

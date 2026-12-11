@@ -142,6 +142,8 @@ const EDITABLE_FIELDS: (keyof Omit<SimRecord, 'id' | 'updatedAt'>)[] = [
   'customerAddress',
   'vehicleType',
   'vehicleNumber',
+  'vahanTagStatus',
+  'vahanTaggedVehicle',
   'dealerName',
   'dealerPhone',
   'simNumber',
@@ -174,6 +176,8 @@ const BULK_FIELDS: (keyof Omit<SimRecord, 'id' | 'updatedAt'>)[] = [
   'billNetwork',
   'model',
   'vehicleType',
+  'vahanTagStatus',
+  'vahanTaggedVehicle',
   'assignedUserEmail',
   'assignedUserName',
 ];
@@ -192,6 +196,13 @@ export function sanitizeDeviceInput(input: Partial<SimRecord>): Record<string, s
     clean[field] = cleanFieldValue(input[field]);
   }
   if (clean.vehicleNumber) clean.vehicleNumber = clean.vehicleNumber.toUpperCase();
+  if (clean.vahanTaggedVehicle) clean.vahanTaggedVehicle = clean.vahanTaggedVehicle.toUpperCase();
+  if (clean.vahanTaggedVehicle && !clean.vahanTagStatus) {
+    clean.vahanTagStatus = 'Other Vehicle';
+  }
+  if (clean.vahanTagStatus && clean.vahanTagStatus !== 'Other Vehicle') {
+    clean.vahanTaggedVehicle = '';
+  }
   if (!clean.simStatus) clean.simStatus = 'Provisioned';
   return clean;
 }
@@ -335,6 +346,8 @@ export function subscribeDevices(
           customerAddress: raw.customerAddress || '',
           vehicleType: raw.vehicleType || '',
           vehicleNumber: raw.vehicleNumber || '',
+          vahanTagStatus: (raw.vahanTagStatus as SimRecord['vahanTagStatus']) || '',
+          vahanTaggedVehicle: raw.vahanTaggedVehicle || '',
           dealerName: raw.dealerName || '',
           dealerPhone: raw.dealerPhone || '',
           simNumber: raw.simNumber || '',
@@ -557,6 +570,19 @@ export async function bulkUpdateDeviceRecords(
       if (raw === '__CLEAR__') normalizedPatch[field] = '';
       else if (clean !== '') normalizedPatch[field] = clean;
     }
+  }
+  if (normalizedPatch.vehicleNumber) normalizedPatch.vehicleNumber = normalizedPatch.vehicleNumber.toUpperCase();
+  if (normalizedPatch.vahanTaggedVehicle) {
+    normalizedPatch.vahanTaggedVehicle = normalizedPatch.vahanTaggedVehicle.toUpperCase();
+    if (normalizedPatch.vahanTagStatus === undefined) {
+      normalizedPatch.vahanTagStatus = 'Other Vehicle';
+    }
+  }
+  if (
+    normalizedPatch.vahanTagStatus !== undefined &&
+    normalizedPatch.vahanTagStatus !== 'Other Vehicle'
+  ) {
+    normalizedPatch.vahanTaggedVehicle = '';
   }
   if (Object.keys(normalizedPatch).length === 0) return 0;
 

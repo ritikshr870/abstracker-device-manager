@@ -28,6 +28,8 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
   const [simStatus, setSimStatus] = React.useState('');
   const [billTenure, setBillTenure] = React.useState('');
   const [billNetwork, setBillNetwork] = React.useState('');
+  const [vahanTagStatus, setVahanTagStatus] = React.useState('');
+  const [vahanTaggedVehicle, setVahanTaggedVehicle] = React.useState('');
   const [saving, setSaving] = React.useState(false);
 
   if (!isOpen) return null;
@@ -46,6 +48,12 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
     if (simStatus) patch.simStatus = simStatus;
     if (billTenure) patch.billTenure = billTenure;
     if (billNetwork) patch.billNetwork = billNetwork;
+    if (vahanTagStatus) {
+      patch.vahanTagStatus = vahanTagStatus as SimRecord['vahanTagStatus'];
+      if (vahanTagStatus === 'Other Vehicle' && vahanTaggedVehicle.trim()) {
+        patch.vahanTaggedVehicle = vahanTaggedVehicle.trim().toUpperCase();
+      }
+    }
 
     if (Object.keys(patch).length === 0) {
       onClose();
@@ -61,6 +69,8 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
       setSimStatus('');
       setBillTenure('');
       setBillNetwork('');
+      setVahanTagStatus('');
+      setVahanTaggedVehicle('');
       onClose();
     } finally {
       setSaving(false);
@@ -201,6 +211,38 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                 <option value="V+B">V+B</option>
               </select>
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className={vahanTagStatus === 'Other Vehicle' ? '' : 'col-span-2'}>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Vahan Vehicle Tag</label>
+              <select
+                value={vahanTagStatus}
+                onChange={(e) => {
+                  setVahanTagStatus(e.target.value);
+                  if (e.target.value !== 'Other Vehicle') setVahanTaggedVehicle('');
+                }}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              >
+                <option value="">No change</option>
+                <option value="Tagged">Tagged on Vahan</option>
+                <option value="Not Tagged">Not Tagged on Vahan</option>
+                <option value="Other Vehicle">Tagged on Other Vehicle</option>
+                <option value="__CLEAR__">Clear Vahan tag</option>
+              </select>
+            </div>
+            {vahanTagStatus === 'Other Vehicle' && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Other Vehicle No.</label>
+                <input
+                  type="text"
+                  value={vahanTaggedVehicle}
+                  onChange={(e) => setVahanTaggedVehicle(e.target.value.toUpperCase())}
+                  placeholder="Optional vehicle no."
+                  className="font-mono-num w-full rounded-lg border border-slate-200 px-3 py-2 text-sm uppercase outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-3">

@@ -1,3 +1,5 @@
+export type VahanTagStatus = '' | 'Tagged' | 'Not Tagged' | 'Other Vehicle';
+
 export interface SimRecord {
   id: string;
   imei: string;
@@ -7,6 +9,8 @@ export interface SimRecord {
   customerAddress?: string;
   vehicleType: string;
   vehicleNumber: string;
+  vahanTagStatus?: VahanTagStatus;
+  vahanTaggedVehicle?: string;
   dealerName: string;
   dealerPhone?: string;
   simNumber: string;
@@ -100,6 +104,7 @@ export interface FilterState {
   assignment: AssignmentFilter;
   billTenure: string;
   expiryWindow: ExpiryFilter;
+  vahanTag: string;
 }
 
 export type ActiveView =

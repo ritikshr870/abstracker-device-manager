@@ -50,13 +50,14 @@ public class AbsEdgePushPlugin extends Plugin {
         String edgeUrl = prefs.getString(EdgeSyncWorker.KEY_EDGE_URL, "");
         String token = prefs.getString(EdgeSyncWorker.KEY_DEVICE_TOKEN, "");
         if (edgeUrl == null || edgeUrl.isEmpty() || token == null || token.isEmpty()) return;
+        enqueueWatchdog(ctx);
+        AbsRealtimeService.scheduleDozeHeartbeat(ctx);
         if (!hasNotificationPermission(ctx)) return;
 
         try {
             ContextCompat.startForegroundService(ctx, new Intent(ctx, AbsRealtimeService.class));
         } catch (Exception ignored) {
         }
-        enqueueWatchdog(ctx);
     }
 
     public static void enqueueWatchdog(Context ctx) {

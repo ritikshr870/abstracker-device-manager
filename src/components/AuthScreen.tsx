@@ -95,15 +95,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ externalError }) => {
       <div className="relative z-10 -mt-7 flex w-full flex-1 flex-col overflow-hidden rounded-t-[30px] bg-white shadow-[0_-12px_40px_rgba(15,23,42,0.38)] md:mt-0 md:grid md:min-h-[550px] md:max-w-[940px] md:flex-none md:grid-cols-12 md:rounded-[28px] md:border-2 md:border-white/85 md:bg-transparent md:shadow-[0_30px_80px_rgba(0,0,0,0.48)]">
         {/* Form Panel */}
         <div className="flex flex-1 flex-col justify-between bg-white px-6 pt-6 pb-8 text-slate-900 sm:px-10 sm:py-9 md:col-span-6">
-          {/* Centered High-Resolution Brand Lockup */}
+          {/* Enhanced Centered Brand Lockup */}
           <div className="flex flex-col items-center">
-            <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-white sm:h-24 sm:w-24 md:h-28 md:w-28">
+            <div className="flex h-24 w-24 items-center justify-center rounded-full border-2 border-sky-200/90 bg-white p-2.5 shadow-[0_8px_24px_rgba(2,132,199,0.16)] ring-4 ring-sky-50 md:h-28 md:w-28">
               <img
                 src="/abstracker-logo.png"
                 alt="ABSTracker"
                 className="h-full w-full object-contain"
               />
             </div>
+            <span className="mt-2 rounded-full bg-sky-50 px-3 py-0.5 text-[10px] font-bold tracking-[0.18em] text-sky-700 uppercase">
+              ABSTracker Portal
+            </span>
           </div>
 
           {/* Center Form Block */}

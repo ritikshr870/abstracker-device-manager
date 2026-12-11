@@ -24,6 +24,9 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -34,6 +37,7 @@ public class EdgeSyncWorker extends Worker {
     public static final String KEY_DEVICE_TOKEN = "device_token";
     public static final String KEY_LAST_SEEN_MS = "last_seen_ms";
     public static final String CHANNEL_ID = "abstracker_alerts";
+    private static final Set<String> SHOWN_ALERT_IDS = Collections.synchronizedSet(new HashSet<>());
 
     public EdgeSyncWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
@@ -136,6 +140,16 @@ public class EdgeSyncWorker extends Worker {
                 != PackageManager.PERMISSION_GRANTED) {
                 return;
             }
+        }
+
+        if (itemId != null && !itemId.isEmpty()) {
+            if (SHOWN_ALERT_IDS.contains(itemId)) {
+                return;
+            }
+            if (SHOWN_ALERT_IDS.size() > 300) {
+                SHOWN_ALERT_IDS.clear();
+            }
+            SHOWN_ALERT_IDS.add(itemId);
         }
 
         ensureNotificationChannel(ctx);

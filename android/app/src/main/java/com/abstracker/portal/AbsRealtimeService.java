@@ -146,7 +146,7 @@ public class AbsRealtimeService extends Service {
             if (am != null) {
                 am.setAndAllowWhileIdle(
                     AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + 240_000L,
+                    SystemClock.elapsedRealtime() + 90_000L,
                     pi
                 );
             }
@@ -223,11 +223,19 @@ public class AbsRealtimeService extends Service {
                 .build();
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    FOREGROUND_NOTIF_ID,
-                    notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
-                );
+                try {
+                    startForeground(
+                        FOREGROUND_NOTIF_ID,
+                        notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+                    );
+                } catch (Exception rmEx) {
+                    startForeground(
+                        FOREGROUND_NOTIF_ID,
+                        notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    );
+                }
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     FOREGROUND_NOTIF_ID,
@@ -239,6 +247,17 @@ public class AbsRealtimeService extends Service {
             }
             return true;
         } catch (Exception ex) {
+            try {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    startForeground(FOREGROUND_NOTIF_ID, new NotificationCompat.Builder(this, SYNC_CHANNEL_ID)
+                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setContentTitle("ABSTracker")
+                        .setPriority(NotificationCompat.PRIORITY_MIN)
+                        .build());
+                    return true;
+                }
+            } catch (Exception ignored) {
+            }
             return false;
         }
     }

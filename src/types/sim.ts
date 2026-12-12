@@ -1,4 +1,10 @@
-export type VahanTagStatus = '' | 'Tagged' | 'Not Tagged' | 'Other Vehicle';
+export type VahanTagStatus =
+  | ''
+  | 'Not Tagged'
+  | 'Tagged'
+  | 'Previously Tagged'
+  | 'Other Company Tagged'
+  | 'Untag Done';
 
 export interface SimRecord {
   id: string;
@@ -10,7 +16,7 @@ export interface SimRecord {
   vehicleType: string;
   vehicleNumber: string;
   vahanTagStatus?: VahanTagStatus;
-  vahanTaggedVehicle?: string;
+  vahanTagCharge?: string;
   dealerName: string;
   dealerPhone?: string;
   simNumber: string;

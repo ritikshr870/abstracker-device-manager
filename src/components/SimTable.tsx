@@ -145,7 +145,11 @@ export const SimTable: React.FC<SimTableProps> = ({
                             {r.vehicleNumber}
                           </span>
                         )}
-                        <VahanTagBadge status={r.vahanTagStatus} otherVehicle={r.vahanTaggedVehicle} compact />
+                        <VahanTagBadge
+                          status={r.vahanTagStatus}
+                          charge={!hideFinancials ? r.vahanTagCharge : undefined}
+                          compact
+                        />
                       </div>
                     </div>
                   </div>
@@ -334,7 +338,7 @@ export const SimTable: React.FC<SimTableProps> = ({
                     </td>
 
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      {r.vehicleNumber || r.vahanTagStatus || r.vahanTaggedVehicle ? (
+                      {r.vehicleNumber || r.vahanTagStatus || (!hideFinancials && Number(r.vahanTagCharge) > 0) ? (
                         <div>
                           {r.vehicleNumber ? (
                             <div className="flex items-center gap-1">
@@ -357,14 +361,18 @@ export const SimTable: React.FC<SimTableProps> = ({
                           ) : (
                             <span className="text-xs text-slate-400 dark:text-slate-600">—</span>
                           )}
-                          {(r.vehicleType || r.vahanTagStatus || r.vahanTaggedVehicle) && (
+                          {(r.vehicleType || r.vahanTagStatus || (!hideFinancials && Number(r.vahanTagCharge) > 0)) && (
                             <div className="mt-1 flex flex-wrap items-center gap-1.5">
                               {r.vehicleType && (
                                 <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                                   {r.vehicleType}
                                 </span>
                               )}
-                              <VahanTagBadge status={r.vahanTagStatus} otherVehicle={r.vahanTaggedVehicle} compact />
+                              <VahanTagBadge
+                                status={r.vahanTagStatus}
+                                charge={!hideFinancials ? r.vahanTagCharge : undefined}
+                                compact
+                              />
                             </div>
                           )}
                         </div>

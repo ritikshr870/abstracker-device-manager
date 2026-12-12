@@ -8,6 +8,7 @@ import {
   getTodayDDMMYYYY,
   isoToDdmmyyyy,
   isValidImeiLuhn,
+  VAHAN_TAG_OPTIONS,
 } from '../utils/simHelpers';
 
 interface SimFormModalProps {
@@ -30,7 +31,7 @@ const EMPTY_FORM: Partial<SimRecord> = {
   vehicleNumber: '',
   vehicleType: '',
   vahanTagStatus: '',
-  vahanTaggedVehicle: '',
+  vahanTagCharge: '',
   dealerName: '',
   dealerPhone: '',
   model: 'AIS140',
@@ -295,24 +296,26 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
 
               <div className="sm:col-span-2">
                 <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Vahan Vehicle Tag Status
+                  Vahan Vehicle Tag / Untag Status
                 </label>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {[
                     { value: '', label: 'Not Set' },
-                    { value: 'Tagged', label: 'Tagged' },
-                    { value: 'Not Tagged', label: 'Not Tagged' },
-                    { value: 'Other Vehicle', label: 'Other Vehicle' },
+                    ...VAHAN_TAG_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
                   ].map((opt) => {
                     const active = (form.vahanTagStatus || '') === opt.value;
                     const activeCls =
-                      opt.value === 'Tagged'
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-300'
-                        : opt.value === 'Not Tagged'
-                          ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/60 dark:text-rose-300'
-                          : opt.value === 'Other Vehicle'
-                            ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-500 dark:bg-indigo-950/60 dark:text-indigo-300'
-                            : 'border-slate-900 bg-slate-900 text-white dark:border-sky-500 dark:bg-sky-600 dark:text-white';
+                      opt.value === 'Not Tagged'
+                        ? 'border-slate-500 bg-slate-100 text-slate-800 dark:border-slate-500 dark:bg-slate-800 dark:text-slate-200'
+                        : opt.value === 'Tagged'
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : opt.value === 'Previously Tagged'
+                            ? 'border-amber-500 bg-amber-50 text-amber-800 dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-300'
+                            : opt.value === 'Other Company Tagged'
+                              ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/60 dark:text-rose-300'
+                              : opt.value === 'Untag Done'
+                                ? 'border-teal-500 bg-teal-50 text-teal-700 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-300'
+                                : 'border-slate-900 bg-slate-900 text-white dark:border-sky-500 dark:bg-sky-600 dark:text-white';
                     return (
                       <button
                         key={opt.value || 'unset'}
@@ -329,17 +332,18 @@ export const SimFormModal: React.FC<SimFormModalProps> = ({
                     );
                   })}
                 </div>
-                {form.vahanTagStatus === 'Other Vehicle' && (
+                {!hideFinancials && (
                   <div className="mt-2.5">
-                    <label className="mb-1 block text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                      Other Vehicle No. Tagged on Vahan
+                    <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Vahan Tag / Untag Charge (₹)
                     </label>
                     <input
-                      type="text"
-                      value={form.vahanTaggedVehicle || ''}
-                      onChange={(e) => setField('vahanTaggedVehicle', e.target.value.toUpperCase())}
-                      placeholder="e.g. BR02AB1234 (vehicle currently tagged on Vahan)"
-                      className="font-mono-num w-full rounded-xl border border-indigo-200 bg-indigo-50/40 px-3 py-2 text-sm uppercase outline-none focus:border-indigo-500 dark:border-indigo-800 dark:bg-indigo-950/30 dark:text-white"
+                      type="number"
+                      min={0}
+                      value={form.vahanTagCharge || ''}
+                      onChange={(e) => setField('vahanTagCharge', e.target.value)}
+                      placeholder="0 (extra charge if previously / other company tagged)"
+                      className="font-mono-num w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                     />
                   </div>
                 )}

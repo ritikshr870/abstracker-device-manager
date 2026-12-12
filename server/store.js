@@ -16,7 +16,7 @@ const TEXT_FIELDS = [
   'vehicleType',
   'vehicleNumber',
   'vahanTagStatus',
-  'vahanTaggedVehicle',
+  'vahanTagCharge',
   'dealerName',
   'simNumber',
   'model',
@@ -44,7 +44,7 @@ const BULK_UPDATABLE_FIELDS = [
   'model',
   'vehicleType',
   'vahanTagStatus',
-  'vahanTaggedVehicle',
+  'vahanTagCharge',
 ];
 
 /**
@@ -155,12 +155,9 @@ export function sanitizeRecordInput(input) {
   if (out.vehicleNumber) {
     out.vehicleNumber = out.vehicleNumber.toUpperCase();
   }
-  if (out.vahanTaggedVehicle) {
-    out.vahanTaggedVehicle = out.vahanTaggedVehicle.toUpperCase();
-    if (!out.vahanTagStatus) out.vahanTagStatus = 'Other Vehicle';
-  }
-  if (out.vahanTagStatus && out.vahanTagStatus !== 'Other Vehicle') {
-    out.vahanTaggedVehicle = '';
+  if (out.vahanTagCharge) {
+    const cleaned = Number(String(out.vahanTagCharge).replace(/[₹,\s]/g, ''));
+    out.vahanTagCharge = Number.isFinite(cleaned) && cleaned >= 0 ? String(cleaned) : '';
   }
   if (!out.simStatus) {
     out.simStatus = 'Provisioned';
@@ -234,17 +231,9 @@ export function bulkUpdateRecords(ids, patch) {
       }
     }
   }
-  if (normalizedPatch.vahanTaggedVehicle) {
-    normalizedPatch.vahanTaggedVehicle = normalizedPatch.vahanTaggedVehicle.toUpperCase();
-    if (normalizedPatch.vahanTagStatus === undefined) {
-      normalizedPatch.vahanTagStatus = 'Other Vehicle';
-    }
-  }
-  if (
-    normalizedPatch.vahanTagStatus !== undefined &&
-    normalizedPatch.vahanTagStatus !== 'Other Vehicle'
-  ) {
-    normalizedPatch.vahanTaggedVehicle = '';
+  if (normalizedPatch.vahanTagCharge) {
+    const cleaned = Number(String(normalizedPatch.vahanTagCharge).replace(/[₹,\s]/g, ''));
+    normalizedPatch.vahanTagCharge = Number.isFinite(cleaned) && cleaned >= 0 ? String(cleaned) : '';
   }
 
   db.records = db.records.map((rec) => {

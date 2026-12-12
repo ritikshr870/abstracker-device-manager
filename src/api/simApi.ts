@@ -1,6 +1,6 @@
 import type { SimRecord } from '../types/sim';
 import initialSnapshot from '../data/initialRecords.json';
-import { cleanFieldValue } from '../utils/simHelpers';
+import { cleanAmountString, cleanFieldValue, normalizeVahanTagStatus } from '../utils/simHelpers';
 
 export type StorageMode = 'server' | 'static';
 
@@ -26,7 +26,7 @@ const RECORD_TEXT_FIELDS: EditableTextField[] = [
   'vehicleType',
   'vehicleNumber',
   'vahanTagStatus',
-  'vahanTaggedVehicle',
+  'vahanTagCharge',
   'dealerName',
   'simNumber',
   'model',
@@ -54,7 +54,7 @@ const BULK_FIELDS: EditableTextField[] = [
   'model',
   'vehicleType',
   'vahanTagStatus',
-  'vahanTaggedVehicle',
+  'vahanTagCharge',
 ];
 
 let detectedMode: StorageMode | null = null;
@@ -129,13 +129,8 @@ function sanitizeClientRecord(input: Partial<SimRecord>): Omit<SimRecord, 'id' |
     clean[field] = cleanFieldValue(input[field]);
   }
   if (clean.vehicleNumber) clean.vehicleNumber = clean.vehicleNumber.toUpperCase();
-  if (clean.vahanTaggedVehicle) clean.vahanTaggedVehicle = clean.vahanTaggedVehicle.toUpperCase();
-  if (clean.vahanTaggedVehicle && !clean.vahanTagStatus) {
-    clean.vahanTagStatus = 'Other Vehicle';
-  }
-  if (clean.vahanTagStatus && clean.vahanTagStatus !== 'Other Vehicle') {
-    clean.vahanTaggedVehicle = '';
-  }
+  clean.vahanTagStatus = normalizeVahanTagStatus(clean.vahanTagStatus);
+  clean.vahanTagCharge = cleanAmountString(clean.vahanTagCharge);
   if (!clean.simStatus) clean.simStatus = 'Provisioned';
   return clean as Omit<SimRecord, 'id' | 'updatedAt'>;
 }
@@ -247,17 +242,11 @@ export async function bulkUpdateSimRecords(
         }
       }
     }
-    if (normalizedPatch.vahanTaggedVehicle) {
-      normalizedPatch.vahanTaggedVehicle = normalizedPatch.vahanTaggedVehicle.toUpperCase();
-      if (normalizedPatch.vahanTagStatus === undefined) {
-        normalizedPatch.vahanTagStatus = 'Other Vehicle';
-      }
+    if (normalizedPatch.vahanTagStatus) {
+      normalizedPatch.vahanTagStatus = normalizeVahanTagStatus(normalizedPatch.vahanTagStatus);
     }
-    if (
-      normalizedPatch.vahanTagStatus !== undefined &&
-      normalizedPatch.vahanTagStatus !== 'Other Vehicle'
-    ) {
-      normalizedPatch.vahanTaggedVehicle = '';
+    if (normalizedPatch.vahanTagCharge) {
+      normalizedPatch.vahanTagCharge = cleanAmountString(normalizedPatch.vahanTagCharge);
     }
     let count = 0;
     db.records = db.records.map((rec) => {

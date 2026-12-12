@@ -18,6 +18,7 @@ import type {
   SimRecord,
 } from '../types/sim';
 import {
+  cleanAmountString,
   ddmmyyyyToIso,
   exportDailyReportExcel,
   exportRecordsToCsv,
@@ -26,6 +27,7 @@ import {
   resolveDeviceBillAmount,
   type DailyReportRowExport,
 } from '../utils/simHelpers';
+import { VahanTagBadge } from './Badges';
 
 interface DailyReportViewProps {
   records: SimRecord[];
@@ -210,6 +212,8 @@ export const DailyReportView: React.FC<DailyReportViewProps> = ({
         simStatus: r.simStatus || '—',
         activation: r.activation || '—',
         expiry: r.expiry || '—',
+        vahanTagStatus: r.vahanTagStatus || '—',
+        vahanTagCharge: Number(cleanAmountString(r.vahanTagCharge)) || 0,
         actionSummary: matchingRangeLog?.summary || r.notes || '',
       });
     }
@@ -519,6 +523,7 @@ export const DailyReportView: React.FC<DailyReportViewProps> = ({
                   <span>{r.vehicleNumber}</span>
                   <span>·</span>
                   <span>{r.imei}</span>
+                  <VahanTagBadge status={r.vahanTagStatus} charge={r.vahanTagCharge} compact />
                 </div>
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-slate-500">
@@ -573,6 +578,11 @@ export const DailyReportView: React.FC<DailyReportViewProps> = ({
                       <div className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
                         {r.imei}
                       </div>
+                      {(r.vahanTagStatus !== '—' || r.vahanTagCharge > 0) && (
+                        <div className="mt-1">
+                          <VahanTagBadge status={r.vahanTagStatus} charge={r.vahanTagCharge} compact />
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="font-medium text-slate-900 dark:text-white">{r.dealerName}</div>

@@ -73,6 +73,7 @@ import type {
 } from './types/sim';
 import {
   addYearsDDMMYYYY,
+  cleanAmountString,
   computeTenure,
   exportRecordsToExcel,
   getExpiryHealth,
@@ -81,6 +82,7 @@ import {
   isRecordAssigned,
   matchesExpiryWindow,
   sortRecords,
+  VAHAN_TAG_OPTIONS,
 } from './utils/simHelpers';
 import { KpiCards } from './components/KpiCards';
 import { SimTable } from './components/SimTable';
@@ -944,7 +946,7 @@ export function App() {
     const q = filters.search.trim().toLowerCase();
     const filtered = records.filter((r) => {
       if (q) {
-        const hay = `${r.customerName} ${r.mobileNumber} ${r.customerAddress || ''} ${r.vehicleNumber} ${r.vehicleType} ${r.vahanTagStatus || ''} ${r.vahanTaggedVehicle || ''} ${r.dealerName} ${r.dealerPhone || ''} ${r.imei} ${r.vahanSrNo} ${r.simNumber} ${r.esim} ${r.paymentStatus} ${r.billNetwork} ${r.model}`.toLowerCase();
+        const hay = `${r.customerName} ${r.mobileNumber} ${r.customerAddress || ''} ${r.vehicleNumber} ${r.vehicleType} ${r.vahanTagStatus || ''} ${!isLimitedWorker && r.vahanTagCharge ? r.vahanTagCharge : ''} ${r.dealerName} ${r.dealerPhone || ''} ${r.imei} ${r.vahanSrNo} ${r.simNumber} ${r.esim} ${r.paymentStatus} ${r.billNetwork} ${r.model}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (filters.assignment === 'assigned' && !isRecordAssigned(r)) return false;
@@ -1233,23 +1235,21 @@ export function App() {
   const handleUpdateVahanTag = async (
     record: SimRecord,
     vahanTagStatus: VahanTagStatus,
-    vahanTaggedVehicle = ''
+    vahanTagCharge = ''
   ) => {
     if (!portalUser || !canEdit) return;
-    const cleanOther = vahanTagStatus === 'Other Vehicle' ? vahanTaggedVehicle.trim().toUpperCase() : '';
+    const patch: Partial<SimRecord> = { vahanTagStatus };
+    if (!isLimitedWorker) {
+      patch.vahanTagCharge = cleanAmountString(vahanTagCharge);
+    }
     try {
-      await updateDeviceRecord(
-        record,
-        { vahanTagStatus, vahanTaggedVehicle: cleanOther },
-        portalUser,
-        records
-      );
+      await updateDeviceRecord(record, patch, portalUser, records);
       const label = record.vehicleNumber || record.customerName || record.imei;
-      const tagLabel =
-        vahanTagStatus === 'Other Vehicle'
-          ? `Other Vehicle${cleanOther ? ` (${cleanOther})` : ''}`
-          : vahanTagStatus || 'Cleared';
-      showToast(`Vahan tag updated (${tagLabel}) for ${label}`);
+      const chargeSuffix =
+        !isLimitedWorker && patch.vahanTagCharge && Number(patch.vahanTagCharge) > 0
+          ? ` · ₹${Number(patch.vahanTagCharge).toLocaleString('en-IN')}`
+          : '';
+      showToast(`Vahan tag updated (${vahanTagStatus || 'Cleared'}${chargeSuffix}) for ${label}`);
     } catch (err) {
       showToast(formatAuthError(err), 'err');
     }
@@ -2045,9 +2045,11 @@ export function App() {
                     className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
                     <option value="">All Vahan Tags</option>
-                    <option value="Tagged">Vahan Tagged</option>
-                    <option value="Not Tagged">Not Tagged</option>
-                    <option value="Other Vehicle">Other Vehicle</option>
+                    {VAHAN_TAG_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                     <option value="__NONE__">Tag Not Set</option>
                   </select>
 

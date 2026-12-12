@@ -34,7 +34,7 @@ import type {
   SimRecord,
   UserRole,
 } from '../types/sim';
-import { cleanFieldValue } from '../utils/simHelpers';
+import { cleanAmountString, cleanFieldValue, normalizeVahanTagStatus } from '../utils/simHelpers';
 
 const DEVICES_COL = 'devices';
 const DEALERS_COL = 'dealers';
@@ -143,7 +143,7 @@ const EDITABLE_FIELDS: (keyof Omit<SimRecord, 'id' | 'updatedAt'>)[] = [
   'vehicleType',
   'vehicleNumber',
   'vahanTagStatus',
-  'vahanTaggedVehicle',
+  'vahanTagCharge',
   'dealerName',
   'dealerPhone',
   'simNumber',
@@ -177,7 +177,7 @@ const BULK_FIELDS: (keyof Omit<SimRecord, 'id' | 'updatedAt'>)[] = [
   'model',
   'vehicleType',
   'vahanTagStatus',
-  'vahanTaggedVehicle',
+  'vahanTagCharge',
   'assignedUserEmail',
   'assignedUserName',
 ];
@@ -196,13 +196,8 @@ export function sanitizeDeviceInput(input: Partial<SimRecord>): Record<string, s
     clean[field] = cleanFieldValue(input[field]);
   }
   if (clean.vehicleNumber) clean.vehicleNumber = clean.vehicleNumber.toUpperCase();
-  if (clean.vahanTaggedVehicle) clean.vahanTaggedVehicle = clean.vahanTaggedVehicle.toUpperCase();
-  if (clean.vahanTaggedVehicle && !clean.vahanTagStatus) {
-    clean.vahanTagStatus = 'Other Vehicle';
-  }
-  if (clean.vahanTagStatus && clean.vahanTagStatus !== 'Other Vehicle') {
-    clean.vahanTaggedVehicle = '';
-  }
+  clean.vahanTagStatus = normalizeVahanTagStatus(clean.vahanTagStatus);
+  clean.vahanTagCharge = cleanAmountString(clean.vahanTagCharge);
   if (!clean.simStatus) clean.simStatus = 'Provisioned';
   return clean;
 }
@@ -346,8 +341,8 @@ export function subscribeDevices(
           customerAddress: raw.customerAddress || '',
           vehicleType: raw.vehicleType || '',
           vehicleNumber: raw.vehicleNumber || '',
-          vahanTagStatus: (raw.vahanTagStatus as SimRecord['vahanTagStatus']) || '',
-          vahanTaggedVehicle: raw.vahanTaggedVehicle || '',
+          vahanTagStatus: normalizeVahanTagStatus(raw.vahanTagStatus),
+          vahanTagCharge: cleanAmountString(raw.vahanTagCharge),
           dealerName: raw.dealerName || '',
           dealerPhone: raw.dealerPhone || '',
           simNumber: raw.simNumber || '',
@@ -572,17 +567,11 @@ export async function bulkUpdateDeviceRecords(
     }
   }
   if (normalizedPatch.vehicleNumber) normalizedPatch.vehicleNumber = normalizedPatch.vehicleNumber.toUpperCase();
-  if (normalizedPatch.vahanTaggedVehicle) {
-    normalizedPatch.vahanTaggedVehicle = normalizedPatch.vahanTaggedVehicle.toUpperCase();
-    if (normalizedPatch.vahanTagStatus === undefined) {
-      normalizedPatch.vahanTagStatus = 'Other Vehicle';
-    }
+  if (normalizedPatch.vahanTagStatus) {
+    normalizedPatch.vahanTagStatus = normalizeVahanTagStatus(normalizedPatch.vahanTagStatus);
   }
-  if (
-    normalizedPatch.vahanTagStatus !== undefined &&
-    normalizedPatch.vahanTagStatus !== 'Other Vehicle'
-  ) {
-    normalizedPatch.vahanTaggedVehicle = '';
+  if (normalizedPatch.vahanTagCharge) {
+    normalizedPatch.vahanTagCharge = cleanAmountString(normalizedPatch.vahanTagCharge);
   }
   if (Object.keys(normalizedPatch).length === 0) return 0;
 

@@ -17,21 +17,63 @@ export function cleanFieldValue(val: unknown): string {
   return s.replace(/\s+/g, ' ');
 }
 
+/** Shared Vahan tag/untag status options displayed across forms, filters, and drawers. */
+export const VAHAN_TAG_OPTIONS: {
+  value: Exclude<VahanTagStatus, ''>;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { value: 'Not Tagged', label: 'Not Tagged / Fresh', shortLabel: 'Fresh / Not Tagged' },
+  { value: 'Tagged', label: 'Tagged (New)', shortLabel: 'Tagged (New)' },
+  { value: 'Previously Tagged', label: 'Previously Tagged', shortLabel: 'Prev. Tagged' },
+  { value: 'Other Company Tagged', label: 'Other Company Tagged', shortLabel: 'Other Co. Tag' },
+  { value: 'Untag Done', label: 'Untag Done', shortLabel: 'Untag Done' },
+];
+
+/** Clean numeric INR currency strings, returning '' if empty or invalid/negative. */
+export function cleanAmountString(val: unknown): string {
+  const cleaned = cleanFieldValue(val).replace(/[₹,\s]/g, '');
+  if (!cleaned) return '';
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num < 0) return '';
+  return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(2)));
+}
+
 /** Normalize raw spreadsheet/UI Vahan tag strings into canonical VahanTagStatus values. */
 export function normalizeVahanTagStatus(val: unknown): VahanTagStatus {
   const raw = cleanFieldValue(val).toLowerCase();
   if (!raw) return '';
-  if (raw.includes('other') || raw.includes('diff') || raw.includes('another')) {
-    return 'Other Vehicle';
+  if (raw.includes('untag') && (raw.includes('done') || raw.includes('complete') || raw.includes('clear'))) {
+    return 'Untag Done';
+  }
+  if (
+    raw.includes('other company') ||
+    raw.includes('othervehicle') ||
+    raw === 'other vehicle' ||
+    raw.includes('other co') ||
+    raw.includes('another company') ||
+    raw === 'other'
+  ) {
+    return 'Other Company Tagged';
+  }
+  if (
+    raw.includes('previous') ||
+    raw.includes('prev') ||
+    raw.includes('pehle') ||
+    raw.includes('already') ||
+    raw.includes('old tag')
+  ) {
+    return 'Previously Tagged';
   }
   if (
     raw === 'not tagged' ||
     raw === 'not tag' ||
     raw === 'untagged' ||
+    raw === 'fresh' ||
     raw === 'no' ||
     raw === 'false' ||
     raw.includes('not tag') ||
-    raw.includes('untag')
+    raw.includes('fresh')
   ) {
     return 'Not Tagged';
   }
@@ -40,7 +82,6 @@ export function normalizeVahanTagStatus(val: unknown): VahanTagStatus {
     raw === 'tag' ||
     raw === 'yes' ||
     raw === 'true' ||
-    raw.includes('same') ||
     raw.includes('tagged')
   ) {
     return 'Tagged';
@@ -269,8 +310,8 @@ const EXPORT_COLUMNS: { header: string; get: (r: SimRecord) => string; textForma
   { header: 'Mobile Number', get: (r) => r.mobileNumber, textFormat: true, width: 15 },
   { header: 'Vehicle Number', get: (r) => r.vehicleNumber, width: 18 },
   { header: 'Vehicle Type', get: (r) => r.vehicleType, width: 13 },
-  { header: 'Vahan Tag', get: (r) => r.vahanTagStatus || '', width: 15 },
-  { header: 'Vahan Tagged Vehicle', get: (r) => r.vahanTaggedVehicle || '', width: 20 },
+  { header: 'Vahan Tag', get: (r) => r.vahanTagStatus || '', width: 20 },
+  { header: 'Vahan Tag Charge (INR)', get: (r) => r.vahanTagCharge || '', width: 20 },
   { header: 'Dealer Name', get: (r) => r.dealerName, width: 20 },
   { header: 'IMEI', get: (r) => r.imei, textFormat: true, width: 19 },
   { header: 'Vahan Sr No', get: (r) => r.vahanSrNo, textFormat: true, width: 23 },
@@ -371,14 +412,12 @@ export async function parseSpreadsheetFile(file: File): Promise<Partial<SimRecor
     const mobileNumber = cleanDigitField(m.mobilenumber ?? m.mobile ?? m.phone ?? m.phonenumber);
     const vehicleType = cleanFieldValue(m.vehicletype ?? m.whichvehicle);
     const vehicleNumber = cleanFieldValue(m.vehiclenumber ?? m.carnumber ?? m.vehicleno).toUpperCase();
-    const rawVahanTaggedVeh = cleanFieldValue(
-      m.vahantaggedvehicle ?? m.othervehicle ?? m.othervehicleno ?? m.taggedvehicle
-    ).toUpperCase();
-    let vahanTagStatus = normalizeVahanTagStatus(
-      m.vahantagstatus ?? m.vahantag ?? m.vehicletagstatus ?? m.vehicletag
+    const vahanTagStatus = normalizeVahanTagStatus(
+      m.vahantagstatus ?? m.vahantag ?? m.vehicletagstatus ?? m.vehicletag ?? m.untagstatus
     );
-    if (rawVahanTaggedVeh && !vahanTagStatus) vahanTagStatus = 'Other Vehicle';
-    const vahanTaggedVehicle = vahanTagStatus === 'Other Vehicle' ? rawVahanTaggedVeh : '';
+    const vahanTagCharge = cleanAmountString(
+      m.vahantagchargeinr ?? m.vahantagcharge ?? m.tagchargeinr ?? m.tagcharge ?? m.untagcharge ?? m.vahancharge
+    );
     // Handles shifted Coupon/Fiting By header cleanly
     const dealerName = cleanFieldValue(m.dealername ?? m.fitingby ?? m.fittingby ?? m.dealer ?? m.coupon);
     const simNumber = cleanDigitField(m.simnumber ?? m.simno);
@@ -407,7 +446,7 @@ export async function parseSpreadsheetFile(file: File): Promise<Partial<SimRecor
       vehicleType,
       vehicleNumber,
       vahanTagStatus,
-      vahanTaggedVehicle,
+      vahanTagCharge,
       dealerName,
       simNumber,
       model,
@@ -473,6 +512,8 @@ export interface DailyReportRowExport {
   simStatus: string;
   activation: string;
   expiry: string;
+  vahanTagStatus: string;
+  vahanTagCharge: number;
   actionSummary: string;
 }
 
@@ -512,6 +553,8 @@ export function exportDailyReportExcel(
     'SIM Status': r.simStatus,
     Activation: r.activation,
     Expiry: r.expiry,
+    'Vahan Tag': r.vahanTagStatus,
+    'Tag Charge (INR)': r.vahanTagCharge || '',
     Notes: r.actionSummary,
   }));
 
@@ -536,6 +579,8 @@ export function exportDailyReportExcel(
     { wch: 12 },
     { wch: 12 },
     { wch: 12 },
+    { wch: 20 },
+    { wch: 15 },
     { wch: 28 },
   ];
   const range = XLSX.utils.decode_range(wsDetails['!ref'] || 'A1');

@@ -1,7 +1,7 @@
 import React from 'react';
 import { X, Pencil, Trash2, Copy, Check, Phone, CarFront, User, Store, Cpu, CheckCircle2, Power, Activity, RotateCw } from 'lucide-react';
 import type { ActivityLog, SimRecord, VahanTagStatus } from '../types/sim';
-import { getExpiryHealth, isRecordActive, isValidImeiLuhn } from '../utils/simHelpers';
+import { getExpiryHealth, isRecordActive, isValidImeiLuhn, VAHAN_TAG_OPTIONS } from '../utils/simHelpers';
 import { ProviderBadge, StatusBadge, BillBadge, PaymentBadge, VahanTagBadge } from './Badges';
 
 interface SimDetailDrawerProps {
@@ -16,7 +16,7 @@ interface SimDetailDrawerProps {
   onMarkPaid: (record: SimRecord) => void;
   onToggleSimStatus: (record: SimRecord) => void;
   onRenewPlan?: (record: SimRecord, years: 1 | 2) => void;
-  onUpdateVahanTag?: (record: SimRecord, status: VahanTagStatus, otherVehicle?: string) => Promise<void> | void;
+  onUpdateVahanTag?: (record: SimRecord, status: VahanTagStatus, tagCharge?: string) => Promise<void> | void;
 }
 
 export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
@@ -34,22 +34,20 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
   onUpdateVahanTag,
 }) => {
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
-  const [otherVahanVeh, setOtherVahanVeh] = React.useState('');
-  const [editingOtherVahan, setEditingOtherVahan] = React.useState(false);
+  const [tagChargeInput, setTagChargeInput] = React.useState('');
   const [savingVahanTag, setSavingVahanTag] = React.useState(false);
 
   React.useEffect(() => {
-    setOtherVahanVeh(record?.vahanTaggedVehicle || '');
-    setEditingOtherVahan(record?.vahanTagStatus === 'Other Vehicle');
-  }, [record?.id, record?.vahanTagStatus, record?.vahanTaggedVehicle]);
+    setTagChargeInput(record?.vahanTagCharge || '');
+  }, [record?.id, record?.vahanTagStatus, record?.vahanTagCharge]);
 
   if (!record) return null;
 
-  const applyVahanTag = async (status: VahanTagStatus, otherVeh = '') => {
+  const applyVahanTag = async (status: VahanTagStatus, chargeVal = tagChargeInput) => {
     if (!onUpdateVahanTag || savingVahanTag) return;
     setSavingVahanTag(true);
     try {
-      await onUpdateVahanTag(record, status, otherVeh.trim().toUpperCase());
+      await onUpdateVahanTag(record, status, chargeVal);
     } finally {
       setSavingVahanTag(false);
     }
@@ -206,81 +204,76 @@ export const SimDetailDrawer: React.FC<SimDetailDrawerProps> = ({
             <CopyRow label="Vehicle Number" value={record.vehicleNumber} k="veh" mono />
             <CopyRow label="Vehicle Type" value={record.vehicleType} k="vtype" />
             <div className="flex items-center justify-between gap-3 py-1.5 text-xs">
-              <span className="text-slate-500 dark:text-slate-400">Vahan Vehicle Tag</span>
-              {record.vahanTagStatus || record.vahanTaggedVehicle ? (
-                <VahanTagBadge status={record.vahanTagStatus} otherVehicle={record.vahanTaggedVehicle} />
+              <span className="text-slate-500 dark:text-slate-400">Vahan Tag / Untag</span>
+              {record.vahanTagStatus || (!hideFinancials && Number(record.vahanTagCharge) > 0) ? (
+                <VahanTagBadge
+                  status={record.vahanTagStatus}
+                  charge={!hideFinancials ? record.vahanTagCharge : undefined}
+                />
               ) : (
                 <span className="text-slate-400 dark:text-slate-500">Not Set</span>
               )}
             </div>
-            {record.vahanTaggedVehicle && (
-              <CopyRow label="Other Vehicle (Vahan)" value={record.vahanTaggedVehicle} k="other-vahan" mono />
+            {!hideFinancials && Number(record.vahanTagCharge) > 0 && (
+              <CopyRow
+                label="Vahan Tag / Untag Charge"
+                value={`₹${Number(record.vahanTagCharge).toLocaleString('en-IN')}`}
+                k="vahan-charge"
+                mono
+              />
             )}
             {canEdit && onUpdateVahanTag && (
               <div className="mt-2 rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
                 <div className="mb-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                  Quick Vahan Tag Update
+                  Quick Vahan Tag / Untag Update
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    disabled={savingVahanTag}
-                    onClick={() => {
-                      setEditingOtherVahan(false);
-                      void applyVahanTag(record.vahanTagStatus === 'Tagged' ? '' : 'Tagged', '');
-                    }}
-                    className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
-                      record.vahanTagStatus === 'Tagged'
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-300'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    Tagged
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingVahanTag}
-                    onClick={() => {
-                      setEditingOtherVahan(false);
-                      void applyVahanTag(record.vahanTagStatus === 'Not Tagged' ? '' : 'Not Tagged', '');
-                    }}
-                    className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
-                      record.vahanTagStatus === 'Not Tagged'
-                        ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/60 dark:text-rose-300'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    Not Tagged
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingVahanTag}
-                    onClick={() => setEditingOtherVahan(true)}
-                    className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
-                      editingOtherVahan || record.vahanTagStatus === 'Other Vehicle'
-                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-500 dark:bg-indigo-950/60 dark:text-indigo-300'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    Other Vehicle
-                  </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {VAHAN_TAG_OPTIONS.map((opt) => {
+                    const active = record.vahanTagStatus === opt.value;
+                    const activeCls =
+                      opt.value === 'Not Tagged'
+                        ? 'border-slate-500 bg-slate-200/70 text-slate-900 dark:border-slate-500 dark:bg-slate-700 dark:text-white'
+                        : opt.value === 'Tagged'
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : opt.value === 'Previously Tagged'
+                            ? 'border-amber-500 bg-amber-50 text-amber-800 dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-300'
+                            : opt.value === 'Other Company Tagged'
+                              ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/60 dark:text-rose-300'
+                              : 'border-teal-500 bg-teal-50 text-teal-700 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-300';
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={savingVahanTag}
+                        onClick={() => void applyVahanTag(active ? '' : opt.value, tagChargeInput)}
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                          active
+                            ? activeCls
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.shortLabel}
+                      </button>
+                    );
+                  })}
                 </div>
-                {editingOtherVahan && (
+                {!hideFinancials && (
                   <div className="mt-2 flex items-center gap-1.5">
                     <input
-                      type="text"
-                      value={otherVahanVeh}
-                      onChange={(e) => setOtherVahanVeh(e.target.value.toUpperCase())}
-                      placeholder="Other vehicle no. (optional)"
-                      className="font-mono-num min-w-0 flex-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs uppercase outline-none focus:border-indigo-500 dark:border-indigo-800 dark:bg-slate-900 dark:text-white"
+                      type="number"
+                      min={0}
+                      value={tagChargeInput}
+                      onChange={(e) => setTagChargeInput(e.target.value)}
+                      placeholder="Tag / Untag Charge (₹)"
+                      className="font-mono-num min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                     <button
                       type="button"
                       disabled={savingVahanTag}
-                      onClick={() => void applyVahanTag('Other Vehicle', otherVahanVeh)}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                      onClick={() => void applyVahanTag(record.vahanTagStatus || '', tagChargeInput)}
+                      className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-rose-600 dark:hover:bg-rose-500"
                     >
-                      Save
+                      Save ₹
                     </button>
                   </div>
                 )}

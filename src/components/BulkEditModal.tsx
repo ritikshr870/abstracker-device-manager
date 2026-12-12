@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Layers } from 'lucide-react';
 import type { PortalUser, SimRecord } from '../types/sim';
+import { VAHAN_TAG_OPTIONS } from '../utils/simHelpers';
 
 interface BulkEditModalProps {
   isOpen: boolean;
@@ -29,7 +30,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
   const [billTenure, setBillTenure] = React.useState('');
   const [billNetwork, setBillNetwork] = React.useState('');
   const [vahanTagStatus, setVahanTagStatus] = React.useState('');
-  const [vahanTaggedVehicle, setVahanTaggedVehicle] = React.useState('');
+  const [vahanTagCharge, setVahanTagCharge] = React.useState('');
   const [saving, setSaving] = React.useState(false);
 
   if (!isOpen) return null;
@@ -50,9 +51,9 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
     if (billNetwork) patch.billNetwork = billNetwork;
     if (vahanTagStatus) {
       patch.vahanTagStatus = vahanTagStatus as SimRecord['vahanTagStatus'];
-      if (vahanTagStatus === 'Other Vehicle' && vahanTaggedVehicle.trim()) {
-        patch.vahanTaggedVehicle = vahanTaggedVehicle.trim().toUpperCase();
-      }
+    }
+    if (!hideFinancials && vahanTagCharge.trim() !== '') {
+      patch.vahanTagCharge = vahanTagCharge.trim();
     }
 
     if (Object.keys(patch).length === 0) {
@@ -70,7 +71,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
       setBillTenure('');
       setBillNetwork('');
       setVahanTagStatus('');
-      setVahanTaggedVehicle('');
+      setVahanTagCharge('');
       onClose();
     } finally {
       setSaving(false);
@@ -214,32 +215,32 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div className={vahanTagStatus === 'Other Vehicle' ? '' : 'col-span-2'}>
-              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Vahan Vehicle Tag</label>
+            <div className={hideFinancials ? 'col-span-2' : ''}>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Vahan Tag / Untag</label>
               <select
                 value={vahanTagStatus}
-                onChange={(e) => {
-                  setVahanTagStatus(e.target.value);
-                  if (e.target.value !== 'Other Vehicle') setVahanTaggedVehicle('');
-                }}
+                onChange={(e) => setVahanTagStatus(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               >
                 <option value="">No change</option>
-                <option value="Tagged">Tagged on Vahan</option>
-                <option value="Not Tagged">Not Tagged on Vahan</option>
-                <option value="Other Vehicle">Tagged on Other Vehicle</option>
+                {VAHAN_TAG_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
                 <option value="__CLEAR__">Clear Vahan tag</option>
               </select>
             </div>
-            {vahanTagStatus === 'Other Vehicle' && (
+            {!hideFinancials && (
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Other Vehicle No.</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Tag / Untag Charge (₹)</label>
                 <input
-                  type="text"
-                  value={vahanTaggedVehicle}
-                  onChange={(e) => setVahanTaggedVehicle(e.target.value.toUpperCase())}
-                  placeholder="Optional vehicle no."
-                  className="font-mono-num w-full rounded-lg border border-slate-200 px-3 py-2 text-sm uppercase outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  type="number"
+                  min={0}
+                  value={vahanTagCharge}
+                  onChange={(e) => setVahanTagCharge(e.target.value)}
+                  placeholder="No change"
+                  className="font-mono-num w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
             )}
